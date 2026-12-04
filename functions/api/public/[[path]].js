@@ -53,7 +53,13 @@ async function view(env, req) {
     request: { period_type: req.period_type, label: `${dayLabel(req.period_start)} – ${dayLabel(req.period_end)}`, due_at: req.due_at, status: req.status },
     posts: posts.map((p) => {
       const it = byPost[p.id];
-      const state = it ? (it.decision || 'pendiente') : p._next ? 'proxima' : (p.status === 'pub' || !inPeriod(p) ? 'publicada' : 'produccion');
+      // Fuera de esta parrilla se respeta el estatus real del OS.
+      const state = it ? (it.decision || 'pendiente')
+        : p._next ? 'proxima'
+        : p.status === 'pub' ? 'publicada'
+        : p.status === 'ok' ? 'aprobada'
+        : !inPeriod(p) ? 'publicada'
+        : 'produccion';
       return {
         id: p.id, number: p.number, title: p.title, kind: p.kind, date: dayLabel(p.publish_on),
         copy: state === 'produccion' || state === 'proxima' ? '' : p.copy, location: p.location, state, note: it ? it.note : '',

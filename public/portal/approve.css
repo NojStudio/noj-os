@@ -53,6 +53,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .tile.cambio .badge{color:var(--cambio)}
 .tile.muted img,.tile.muted video,.tile.muted .noimg{filter:grayscale(.35) brightness(.38)}
 .tile.produccion .badge{color:var(--prod)}
+.tile.aprobada .badge{color:var(--ok)}
 .tile.publicada img,.tile.publicada video{opacity:.92}
 @keyframes pulse{50%{opacity:.35}}
 

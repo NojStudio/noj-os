@@ -12,8 +12,8 @@ const I = {
   save: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>', check: '<path d="M20 6L9 17l-5-5"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
 };
 const ic = (n, s = '') => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="${s}">${I[n]}</svg>`;
-const LABEL = { pendiente: 'Por aprobar', ok: 'Aprobada', cambio: 'Cambio pedido', produccion: 'En producción', publicada: '', proxima: 'Próxima' };
-const COLOR = { pendiente: 'var(--ac)', ok: 'var(--ok)', cambio: 'var(--cambio)', produccion: 'var(--prod)', publicada: 'var(--dim)', proxima: 'var(--dim)' };
+const LABEL = { pendiente: 'Por aprobar', ok: 'Aprobada', cambio: 'Cambio pedido', produccion: 'En producción', aprobada: 'Aprobada', publicada: '', proxima: 'Próxima' };
+const COLOR = { pendiente: 'var(--ac)', ok: 'var(--ok)', cambio: 'var(--cambio)', produccion: 'var(--prod)', aprobada: 'var(--ok)', publicada: 'var(--dim)', proxima: 'var(--dim)' };
 const MES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const fecha = (s) => { if (!s) return ''; const [, m, d] = s.slice(0, 10).split('-').map(Number); return `${d} ${MES[m - 1]}`; };
 
@@ -75,7 +75,7 @@ function tile(p) {
   return `<button class="tile ${p.state} ${inReview(p) ? 'rev' : 'muted'}" ${clickable ? `data-act="open" data-id="${p.id}"` : 'disabled'} aria-label="${esc(p.title)}${LABEL[p.state] ? ' · ' + LABEL[p.state] : ''}">
     ${m ? (m.video ? `<video src="${esc(m.url)}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="" loading="lazy">`) : `<span class="noimg">${esc(p.title)}</span>`}
     ${p.kind === 'reel' ? REEL : p.kind === 'carr' || p.media.length > 1 ? CARR : ''}
-    ${LABEL[p.state] ? `<span class="badge"><i></i>${p.state === 'ok' ? '✓ ' : ''}${LABEL[p.state]}</span>` : ''}${inReview(p) ? `<span class="when">${esc(p.date)}</span>` : ''}</button>`;
+    ${LABEL[p.state] ? `<span class="badge"><i></i>${p.state === 'ok' || p.state === 'aprobada' ? '✓ ' : ''}${LABEL[p.state]}</span>` : ''}${inReview(p) ? `<span class="when">${esc(p.date)}</span>` : ''}</button>`;
 }
 
 function renderSheet() {
