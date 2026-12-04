@@ -517,7 +517,7 @@ async function tagBank(env, W, me, request, b) {
   const runId = id('run_');
   let out;
   try {
-    const { output, usage } = await runModel(env, a, prompt, max_tokens, env.AI_MODEL_FAST || 'claude-haiku-4-5');
+    const { output, usage } = await runModel(env, a, prompt, max_tokens, env.AI_MODEL_FAST || 'claude-haiku-5-5');
     out = output;
     await env.DB.prepare('INSERT INTO agent_runs (id, workspace_id, agent_id, member_id, client_id, status, input_tokens, output_tokens) VALUES (?,?,?,?,?,?,?,?)')
       .bind(runId, W, 'etiquetas', me.id, rows[0].client_id, 'ok', usage.input_tokens || 0, usage.output_tokens || 0).run();
