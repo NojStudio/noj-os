@@ -90,7 +90,7 @@ function renderSheet() {
   el.innerHTML = `<article class="post">
     <header class="phead">${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : '<img alt="">'}<div class="who"><b>${esc(c.handle || c.name)}</b><span>${esc(p.location || c.location || '')}</span></div>
       <button class="x" data-act="close" aria-label="Cerrar">${ic('x')}</button></header>
-    <div class="car ${p.kind === 'reel' ? 'reel' : ''}"><div class="slides" id="slides">${sl.length ? sl.map((m) => m.video ? `<video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="">`).join('') : `<div class="empty">El material de esta publicación se sube pronto.</div>`}</div>
+    <div class="car ${p.kind === 'reel' ? 'reel' : ''}"><div class="slides" id="slides">${sl.length ? sl.map((m) => m.video ? `<video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls playsinline autoplay muted loop preload="auto"></video>` : `<img src="${esc(m.url)}" alt="">`).join('') : `<div class="empty">El material de esta publicación se sube pronto.</div>`}</div>
       ${sl.length > 1 ? `<button class="arr l" data-act="sl" data-d="-1" aria-label="Foto anterior">‹</button><button class="arr r" data-act="sl" data-d="1" aria-label="Foto siguiente">›</button><span class="count" id="cnt">1/${sl.length}</span><div class="dots" id="dots">${sl.map((_, k) => `<i class="${k ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>
     <div class="side">
       <div class="acts">${ic('heart')}${ic('chat')}${ic('send')}<span style="flex:1"></span>${ic('save')}</div>
