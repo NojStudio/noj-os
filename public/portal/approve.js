@@ -73,7 +73,7 @@ function grid() {
 function tile(p) {
   const m = p.media[0], clickable = !['produccion', 'proxima'].includes(p.state);
   return `<button class="tile ${p.state} ${inReview(p) ? 'rev' : 'muted'}" ${clickable ? `data-act="open" data-id="${p.id}"` : 'disabled'} aria-label="${esc(p.title)}${LABEL[p.state] ? ' · ' + LABEL[p.state] : ''}">
-    ${m ? (m.video ? `<video src="${esc(m.url)}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="" loading="lazy">`) : `<span class="noimg">${esc(p.title)}</span>`}
+    ${m ? (m.video ? (m.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy">` : `<video src="${esc(m.url)}#t=0.5" muted playsinline preload="metadata"></video>`) : `<img src="${esc(m.url)}" alt="" loading="lazy">`) : `<span class="noimg">${esc(p.title)}</span>`}
     ${p.kind === 'reel' ? REEL : p.kind === 'carr' || p.media.length > 1 ? CARR : ''}
     ${LABEL[p.state] ? `<span class="badge"><i></i>${p.state === 'ok' || p.state === 'aprobada' ? '✓ ' : ''}${LABEL[p.state]}</span>` : ''}${inReview(p) ? `<span class="when">${esc(p.date)}</span>` : ''}</button>`;
 }
@@ -83,7 +83,7 @@ function renderSheet() {
   if (!p) { close(); return; }
   const list = review(), i = list.findIndex((x) => x.id === p.id);
   const vids = p.media.filter((m) => m.video), ims = p.media.filter((m) => !m.video);
-  const sl = p.kind === 'reel' && vids.length ? [{ ...vids[0], poster: ims[0] && ims[0].url }] : p.media;
+  const sl = p.kind === 'reel' && vids.length ? [{ ...vids[0], poster: vids[0].poster || (ims[0] && ims[0].url) }] : p.media;
   const canDecide = ['pendiente', 'ok', 'cambio'].includes(p.state);
   let el = $('#sheet');
   if (!el) { el = document.createElement('div'); el.id = 'sheet'; el.className = 'sheet'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); document.body.appendChild(el); document.body.style.overflow = 'hidden'; }

@@ -38,6 +38,7 @@ export async function onRequest(ctx) {
       case 'POST /posts/:/media': return uploadMedia(env, W, p1, request);
       case 'POST /posts/:/order': return orderMedia(env, W, p1, await body(request));
       case 'DELETE /media/:': return deleteMedia(env, W, p1);
+      case 'POST /media/:/preview': return uploadPreview(env, W, p1, request);
       case 'POST /highlights/:/image': return uploadHighlight(env, W, p1, request);
       case 'GET /tasks': return listTasks(env, W);
       case 'POST /tasks': return createTask(env, W, me, await body(request));
@@ -129,7 +130,7 @@ function shapePost(p, media, ncomments = 0) {
     id: p.id, number: p.number, title: p.title, kind: p.kind, publish_on: p.publish_on, date: dayLabel(p.publish_on),
     status: p.status, status_label: STATUS_LABEL[p.status], copy: p.copy, location: p.location, owner: p.owner_member,
     notes: p.notes, updated_at: p.updated_at, comments: ncomments, extra: (() => { try { return p.extra ? JSON.parse(p.extra) : {}; } catch { return {}; } })(),
-    media: m.map((x) => ({ id: x.id, url: mediaUrl(x.r2_key), mime: x.mime, video: x.mime.startsWith('video/') })),
+    media: m.map((x) => ({ id: x.id, url: mediaUrl(x.r2_key), preview: mediaUrl(x.preview_key), poster: mediaUrl(x.poster_key), size: x.size, state: x.preview_state, mime: x.mime, video: x.mime.startsWith('video/') })),
   };
 }
 
@@ -203,15 +204,39 @@ async function uploadMedia(env, W, pid, request) {
   if (!p) return fail(404, 'Publicación no encontrada');
   const form = await request.formData();
   const files = form.getAll('file');
+  const folder = `${W}/${p.client_id}/${pid}`;
   const pos = await env.DB.prepare('SELECT coalesce(max(position),0) n FROM post_media WHERE post_id=?').bind(pid).first();
   let n = pos.n;
+  // Un archivo con su copia ligera (preview) y portada, si el navegador las generó.
+  const pv = files.length === 1 ? form.get('preview') : null, po = files.length === 1 ? form.get('poster') : null;
+  const state = files.length === 1 && ['ok', 'pending'].includes(form.get('preview_state')) ? form.get('preview_state') : null;
   for (const f of files) {
-    const { key, mime } = await putFile(env, f, `${W}/${p.client_id}/${pid}`);
+    const { key, mime } = await putFile(env, f, folder);
+    const prev = pv && typeof pv !== 'string' ? (await putFile(env, pv, folder + '/preview')).key : null;
+    const post = po && typeof po !== 'string' ? (await putFile(env, po, folder + '/preview')).key : null;
     n += 1;
-    await env.DB.prepare('INSERT INTO post_media (id, post_id, r2_key, mime, position) VALUES (?,?,?,?,?)').bind(id('mf_'), pid, key, mime, n).run();
+    await env.DB.prepare('INSERT INTO post_media (id, post_id, r2_key, mime, position, preview_key, poster_key, size, preview_state) VALUES (?,?,?,?,?,?,?,?,?)')
+      .bind(id('mf_'), pid, key, mime, n, prev, post, f.size || null, state).run();
   }
   await env.DB.prepare("UPDATE posts SET updated_at=datetime('now') WHERE id=?").bind(pid).run();
   return getPost(env, W, pid);
+}
+
+// Genera o reemplaza la copia ligera de un archivo ya subido (botón «Optimizar»).
+async function uploadPreview(env, W, mid, request) {
+  const m = await env.DB.prepare(
+    'SELECT pm.*, p.id AS pid, p.client_id FROM post_media pm JOIN posts p ON p.id=pm.post_id JOIN clients c ON c.id=p.client_id WHERE pm.id=? AND c.workspace_id=?'
+  ).bind(mid, W).first();
+  if (!m) return fail(404, 'Archivo no encontrado');
+  const form = await request.formData();
+  const pv = form.get('preview'), po = form.get('poster');
+  const folder = `${W}/${m.client_id}/${m.pid}/preview`;
+  const prev = pv && typeof pv !== 'string' ? (await putFile(env, pv, folder)).key : m.preview_key;
+  const post = po && typeof po !== 'string' ? (await putFile(env, po, folder)).key : m.poster_key;
+  for (const [old, nu] of [[m.preview_key, prev], [m.poster_key, post]]) if (old && old !== nu && !old.startsWith('seed/')) await env.MEDIA.delete(old);
+  const state = form.get('preview_state') === 'pending' ? 'pending' : 'ok';
+  await env.DB.prepare('UPDATE post_media SET preview_key=?, poster_key=?, preview_state=? WHERE id=?').bind(prev, post, state, mid).run();
+  return getPost(env, W, m.pid);
 }
 
 async function orderMedia(env, W, pid, b) {
@@ -228,8 +253,8 @@ async function deletePost(env, W, me, pid) {
   const p = await postOf(env, W, pid);
   if (!p) return fail(404, 'Publicación no encontrada');
   if (p.status === 'pub') return fail(409, 'Esta publicación ya salió en Instagram; no se puede borrar de la parrilla.');
-  const media = (await env.DB.prepare('SELECT r2_key FROM post_media WHERE post_id=?').bind(pid).all()).results;
-  for (const m of media) if (!m.r2_key.startsWith('seed/')) await env.MEDIA.delete(m.r2_key);
+  const media = (await env.DB.prepare('SELECT r2_key, preview_key, poster_key FROM post_media WHERE post_id=?').bind(pid).all()).results;
+  for (const m of media) for (const k of [m.r2_key, m.preview_key, m.poster_key]) if (k && !k.startsWith('seed/')) await env.MEDIA.delete(k);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM post_media WHERE post_id=?').bind(pid),
     env.DB.prepare('DELETE FROM comments WHERE post_id=?').bind(pid),
@@ -246,7 +271,7 @@ async function deleteMedia(env, W, mid) {
     'SELECT pm.*, p.id AS pid FROM post_media pm JOIN posts p ON p.id=pm.post_id JOIN clients c ON c.id=p.client_id WHERE pm.id=? AND c.workspace_id=?'
   ).bind(mid, W).first();
   if (!m) return fail(404, 'Archivo no encontrado');
-  if (!m.r2_key.startsWith('seed/')) await env.MEDIA.delete(m.r2_key);
+  for (const k of [m.r2_key, m.preview_key, m.poster_key]) if (k && !k.startsWith('seed/')) await env.MEDIA.delete(k);
   await env.DB.prepare('DELETE FROM post_media WHERE id=?').bind(mid).run();
   return getPost(env, W, m.pid);
 }

@@ -64,7 +64,7 @@ async function view(env, req) {
         id: p.id, number: p.number, title: p.title, kind: p.kind, date: dayLabel(p.publish_on),
         copy: state === 'produccion' || state === 'proxima' ? '' : p.copy, location: p.location, state, note: it ? it.note : '',
         thread: thread.filter((k) => k.post_id === p.id).map((k) => ({ who: k.author_type === 'client' ? 'client' : 'team', name: k.author_name, body: k.body, at: k.created_at })),
-        media: media.filter((m) => m.post_id === p.id).map((m) => ({ url: mediaUrl(m.r2_key), video: m.mime.startsWith('video/') })),
+        media: media.filter((m) => m.post_id === p.id).map((m) => ({ url: mediaUrl(m.preview_key || m.r2_key), poster: mediaUrl(m.poster_key), video: m.mime.startsWith('video/') })),
       };
     }),
   });

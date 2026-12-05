@@ -82,6 +82,59 @@ function askConfirm({ title, text, ok = 'Sí, borrar' }) {
   });
 }
 const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2200); };
+// Aviso que se queda mientras dura un proceso largo (comprimir y subir).
+const progress = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); };
+// ---------- copias ligeras para el preview del cliente ----------
+const PV = () => import('/app/preview.js');
+const MAX_UP = 95 * 1024 * 1024;
+const mediaSrc = (m) => m.preview || m.url;
+// Miniatura ligera: la portada si existe, si no el preview.
+const thumb = (m, lazy) => m.video
+  ? (m.poster ? `<img src="${esc(m.poster)}" alt=""${lazy ? ' loading="lazy"' : ''}>` : `<video src="${esc(mediaSrc(m))}#t=0.5" muted playsinline preload="metadata"></video>`)
+  : `<img src="${esc(mediaSrc(m))}" alt=""${lazy ? ' loading="lazy"' : ''}>`;
+const needsPreview = (m) => m.state !== 'ok' && !m.preview && !String(m.url || '').startsWith('/media/seed/') && (m.video || (m.size || 0) > 3 * 1024 * 1024);
+const mb = (n) => (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + ' MB';
+async function uploadWithPreview(pid, files) {
+  const { makePreview } = await PV();
+  let det = null, pend = 0;
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i], tag = files.length > 1 ? ` ${i + 1}/${files.length}` : '';
+    progress(`Optimizando${tag}…`);
+    const r = await makePreview(f, (x) => progress(`Optimizando${tag} · ${Math.round(x * 100)}%`));
+    const fd = new FormData();
+    if (f.size > MAX_UP) {
+      // El original no cabe en el OS: se sube la copia ligera como archivo principal.
+      if (!r.preview) throw new Error(`${f.name} pesa ${mb(f.size)} y este navegador no pudo comprimirlo. Exporta una versión más ligera.`);
+      fd.append('file', r.preview); fd.append('preview_state', 'ok');
+    } else {
+      fd.append('file', f); fd.append('preview_state', r.state);
+      if (r.preview) fd.append('preview', r.preview);
+    }
+    if (r.poster) fd.append('poster', r.poster);
+    if (r.state === 'pending') pend++;
+    progress(`Subiendo${tag}…`);
+    det = await api('/posts/' + pid + '/media', { method: 'POST', body: fd });
+  }
+  return { det, pend };
+}
+async function optimizeMedia(list) {
+  const { makePreview } = await PV();
+  let det = null, fails = 0;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i], tag = list.length > 1 ? ` ${i + 1}/${list.length}` : '';
+    progress(`Descargando original${tag}…`);
+    const blob = await (await fetch(m.url)).blob();
+    const f = new File([blob], m.url.split('/').pop(), { type: m.mime || blob.type });
+    const r = await makePreview(f, (x) => progress(`Optimizando${tag} · ${Math.round(x * 100)}%`));
+    if (r.state === 'pending') fails++;
+    const fd = new FormData(); fd.append('preview_state', r.state);
+    if (r.preview) fd.append('preview', r.preview);
+    if (r.poster) fd.append('poster', r.poster);
+    progress(`Guardando${tag}…`);
+    det = await api('/media/' + m.id + '/preview', { method: 'POST', body: fd });
+  }
+  return { det, fails };
+}
 const avatar = (m, size = 28) => m ? `<span class="avs" title="${esc(m.name)}" style="width:${size}px;height:${size}px;background:color-mix(in srgb, ${m.color} 28%, var(--panel));color:color-mix(in srgb, ${m.color} 45%, var(--ink))">${esc(m.initials)}</span>` : '';
 
 // ---------- estado ----------
@@ -369,7 +422,7 @@ function postTable() {
   const rows = list.map((x) => { const m = x.media[0], o = member(x.owner), late = x.status !== 'pub' && x.publish_on && x.publish_on < t;
     return `<tr class="${x.id === app.sel ? 'sel' : ''}" data-act="pick" data-id="${x.id}" tabindex="0">
       <td class="pn">${code(x)}</td>
-      <td class="th">${m ? (m.video ? `<video src="${esc(m.url)}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="" loading="lazy">`) : '<span class="noimg"></span>'}</td>
+      <td class="th">${m ? thumb(m, true) : '<span class="noimg"></span>'}</td>
       <td class="tt"><b>${esc(x.title)}</b><span class="dim">${x.media.length} archivo${x.media.length === 1 ? '' : 's'}${isH(x) ? ` · ${HTYPE[(x.extra || {}).type] || 'Historia'}${(x.extra || {}).bank ? ' · ' + esc(x.extra.bank) : ''}` : x.copy ? ' · copy listo' : ' · <span style="color:var(--prod)">sin copy</span>'}${x.comments ? ` · ${x.comments} comentario${x.comments === 1 ? '' : 's'}` : ''}</span></td>
       <td>${KIND[x.kind]}</td>
       <td class="fe ${late ? 'late' : ''}">${x.publish_on ? `${WD[D(x.publish_on).getUTCDay()]} ${label(x.publish_on)}` : '<span class="dim">Sin fecha</span>'}</td>
@@ -393,7 +446,7 @@ const phTiles = (n) => '<span class="tile ph"><span class="noimg">Próxima</span
 function tile(x) {
   const m = x.media[0];
   return `<button class="tile ${x.status === 'pub' ? 'pub' : ''} ${x._next ? 'next' : ''} ${x.id === app.sel ? 'sel' : ''}" data-act="pick" data-id="${x.id}" aria-label="P${x.number} · ${esc(x.title)} · ${ST[x.status]}">
-    ${m ? (m.video ? `<video src="${esc(m.url)}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="" loading="lazy">`) : `<span class="noimg">P${x.number}<br>${esc(x.title)}</span>`}
+    ${m ? thumb(m, true) : `<span class="noimg">P${x.number}<br>${esc(x.title)}</span>`}
     ${x.kind === 'reel' ? REEL : x.kind === 'carr' ? CARR : ''}
     <span class="pn">P${x.number}</span><span class="st" style="color:${stc(x.status)}"><i></i>${ST[x.status]}</span></button>`;
 }
@@ -407,8 +460,8 @@ function inspector() {
   const tabs = [['contenido', 'Contenido'], ['comentarios', 'Comentarios' + (d.comments.length ? `<span class="ct">${d.comments.length}</span>` : '')], ['historial', 'Historial']];
   let body = '';
   if (app.ptab === 'contenido') body = `<div class="ibody">
-    <div class="between mtools"><span class="lbl">Material${d.media.length ? `<span class="dim" style="font-weight:500;margin-left:8px">${d.media.length} archivo${d.media.length === 1 ? '' : 's'}</span>` : ''}</span><div class="row"><label class="btn sm" for="file">${ic('up')}Subir</label><button class="btn sm" data-act="slides">${ic('layers')}Diseñar slides${d.design && d.design.slides && d.design.slides.length ? `<span class="ct">${d.design.slides.length}</span>` : ''}</button>${h ? '' : `<button class="btn sm" data-act="pano">${ic('pano')}Panorámica a carrusel</button>`}</div></div>
-    <div class="media" id="drop">${d.media.map((m, i) => `<div class="m">${m.video ? `<video src="${esc(m.url)}" controls muted playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="">`}<span class="pos">${i + 1}</span><button data-act="del-media" data-id="${m.id}" aria-label="Quitar archivo">${ic('x')}</button>${d.media.length > 1 ? `<span class="mv">${i ? `<button data-act="mv-media" data-id="${m.id}" data-dir="-1" aria-label="Mover a la izquierda">${ic('left')}</button>` : ''}${i < d.media.length - 1 ? `<button data-act="mv-media" data-id="${m.id}" data-dir="1" aria-label="Mover a la derecha">${ic('right')}</button>` : ''}</span>` : ''}</div>`).join('')}
+    <div class="between mtools"><span class="lbl">Material${d.media.length ? `<span class="dim" style="font-weight:500;margin-left:8px">${d.media.length} archivo${d.media.length === 1 ? '' : 's'}</span>` : ''}</span><div class="row"><label class="btn sm" for="file">${ic('up')}Subir</label>${d.media.some(needsPreview) ? `<button class="btn sm" data-act="opt-media">${ic('bolt')}Optimizar preview</button>` : ''}<button class="btn sm" data-act="slides">${ic('layers')}Diseñar slides${d.design && d.design.slides && d.design.slides.length ? `<span class="ct">${d.design.slides.length}</span>` : ''}</button>${h ? '' : `<button class="btn sm" data-act="pano">${ic('pano')}Panorámica a carrusel</button>`}</div></div>
+    <div class="media" id="drop">${d.media.map((m, i) => `<div class="m">${m.video ? `<video src="${esc(mediaSrc(m))}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls muted playsinline preload="metadata"></video>` : `<img src="${esc(mediaSrc(m))}" alt="">`}<span class="pos">${i + 1}</span>${needsPreview(m) ? '<span class="pvb" title="El cliente ve el archivo original: puede tardar en cargar en el celular">Sin preview ligero</span>' : ''}<button data-act="del-media" data-id="${m.id}" aria-label="Quitar archivo">${ic('x')}</button>${d.media.length > 1 ? `<span class="mv">${i ? `<button data-act="mv-media" data-id="${m.id}" data-dir="-1" aria-label="Mover a la izquierda">${ic('left')}</button>` : ''}${i < d.media.length - 1 ? `<button data-act="mv-media" data-id="${m.id}" data-dir="1" aria-label="Mover a la derecha">${ic('right')}</button>` : ''}</span>` : ''}</div>`).join('')}
       <label class="up" for="file">${ic('up')}<span>Subir material</span><span class="dim" style="font-size:11px">Foto o video · arrastra aquí</span></label><input id="file" type="file" accept="image/*,video/*" multiple class="sr"></div>
     <div class="fields">
       <label>Publica<input type="date" data-field="publish_on" value="${d.publish_on || ''}"></label>
@@ -520,8 +573,10 @@ async function savePost(patch, rerender = false) {
 
 function wireUpload() {
   const f = $('#file'), drop = $('#drop');
-  const send = async (files) => { if (!files.length) return; const fd = new FormData(); [...files].forEach((x) => fd.append('file', x)); toast('Subiendo ' + files.length + ' archivo(s)…');
-    try { app.detail = await api('/posts/' + app.sel + '/media', { method: 'POST', body: fd }); app.posts = await api('/clients/' + app.client.id + '/posts'); renderClient(); toast('Material subido'); } catch (e) { toast(e.message); } };
+  const send = async (files) => { if (!files.length) return; const pid = app.sel;
+    try { const { det, pend } = await uploadWithPreview(pid, [...files]); if (app.sel === pid) app.detail = det; app.posts = await api('/clients/' + app.client.id + '/posts'); renderClient();
+      toast(pend ? `Material subido · ${pend} sin preview ligero: usa «Optimizar preview» desde Chrome en compu` : 'Material subido'); }
+    catch (e) { toast(e.message); try { app.detail = await api('/posts/' + pid); renderClient(); } catch {} } };
   if (f) f.onchange = () => send(f.files);
   if (drop) { drop.ondragover = (e) => { e.preventDefault(); drop.querySelector('.up').classList.add('drag'); }; drop.ondragleave = () => drop.querySelector('.up').classList.remove('drag'); drop.ondrop = (e) => { e.preventDefault(); send(e.dataTransfer.files); }; }
   document.querySelectorAll('[data-upload]').forEach((inp) => inp.onchange = async () => {
@@ -562,6 +617,9 @@ document.addEventListener('click', async (e) => {
     else if (a.startsWith('bk-')) await bankAction(a, t);
     else if (a === 'kit-save') { app.client = await api('/clients/' + app.client.id, { method: 'PATCH', body: { brand_kit: kitFromForm() } }); toast('Kit de marca guardado'); }
     else if (a === 'campaign') openCampaign();
+    else if (a === 'opt-media') { const pid = app.sel, list = app.detail.media.filter(needsPreview); t.disabled = true;
+      try { const { det, fails } = await optimizeMedia(list); if (app.sel === pid) app.detail = det; app.posts = await api('/clients/' + app.client.id + '/posts'); renderClient(); toast(fails ? `${fails} archivo(s) no se pudieron optimizar en este navegador` : 'Preview optimizado'); }
+      catch (e) { toast(e.message); t.disabled = false; } }
     else if (a === 'mv-media') { const ids = app.detail.media.map((m) => m.id), i = ids.indexOf(t.dataset.id), j = i + +t.dataset.dir; [ids[i], ids[j]] = [ids[j], ids[i]]; app.detail = await api('/posts/' + app.sel + '/order', { method: 'POST', body: { ids } }); app.posts = await api('/clients/' + app.client.id + '/posts'); renderClient(); }
     else if (a === 'del-post') { const d = app.detail; if (await askConfirm({ title: `¿Borrar ${code(d)} · ${d.title}?`, text: 'Se borran también su material, comentarios y lo que el cliente haya respondido sobre ella. Esto no se puede deshacer.' })) { await api('/posts/' + d.id, { method: 'DELETE' }); app.posts = await api('/clients/' + app.client.id + '/posts'); app.sel = null; app.detail = null; const p = period(app.per.type, app.per.anchor); const first = app.posts.filter((x) => x.publish_on >= p.start && x.publish_on <= p.end).sort((x, y) => x.number - y.number)[0] || app.posts[0]; if (first) { app.sel = first.id; app.detail = await api('/posts/' + first.id); } renderClient(); toast('Publicación borrada'); } }
     else if (a === 'del-media') { if (await askConfirm({ title: '¿Quitar este archivo?', text: 'Se quita de la publicación y ya no lo verá el cliente.', ok: 'Sí, quitar' })) { app.detail = await api('/media/' + t.dataset.id, { method: 'DELETE' }); app.posts = await api('/clients/' + app.client.id + '/posts'); renderClient(); } }
@@ -622,11 +680,11 @@ function openPresent() {
     <div class="igprof">${c.avatar ? `<img class="av" src="${esc(c.avatar)}" alt="">` : '<span class="av"></span>'}<div class="igstats"><span><b>${grid.filter((x) => !x._next).length}</b>publicaciones</span><span><b>—</b>seguidores</span><span><b>—</b>seguidos</span></div></div>
     <div class="igbio"><b>${esc(c.name)}</b>${c.bio ? '<br>' + esc(c.bio) : ''}</div>
     ${c.highlights.length ? `<div class="ighl">${c.highlights.map((h) => `<span>${h.image ? `<img src="${esc(h.image)}" alt="">` : '<i></i>'}${esc(h.label)}</span>`).join('')}</div>` : ''}
-    <div class="iggrid">${phTiles(fd.ph)}${grid.map((x) => { const m = x.media[0]; return `<button class="tile" data-p="open" data-id="${x.id}" aria-label="${esc(x.title)}">${m ? (m.video ? `<video src="${esc(m.url)}#t=0.5" muted playsinline preload="metadata"></video>` : `<img src="${esc(m.url)}" alt="">`) : `<span class="noimg">${esc(x.title)}</span>`}${x.kind === 'reel' ? REEL : x.kind === 'carr' || x.media.length > 1 ? CARR : ''}</button>`; }).join('')}</div>`;
-  const slidesOf = (x) => { const v = x.media.filter((m) => m.video), im = x.media.filter((m) => !m.video); return x.kind === 'reel' && v.length ? [{ ...v[0], poster: im[0] && im[0].url }] : x.media; };
+    <div class="iggrid">${phTiles(fd.ph)}${grid.map((x) => { const m = x.media[0]; return `<button class="tile" data-p="open" data-id="${x.id}" aria-label="${esc(x.title)}">${m ? thumb(m) : `<span class="noimg">${esc(x.title)}</span>`}${x.kind === 'reel' ? REEL : x.kind === 'carr' || x.media.length > 1 ? CARR : ''}</button>`; }).join('')}</div>`;
+  const slidesOf = (x) => { const v = x.media.filter((m) => m.video), im = x.media.filter((m) => !m.video); return x.kind === 'reel' && v.length ? [{ ...v[0], poster: v[0].poster || (im[0] && mediaSrc(im[0])) }] : x.media; };
   const post = (x) => { const sl = slidesOf(x); return `<div class="pv-top"><button data-p="back" aria-label="Volver al perfil">${ic('left')}</button><span>Publicaciones</span><i></i></div>
     <div class="pv-h">${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : '<span></span>'}<div><b>${handle}</b><small>${esc(x.location || '')}</small></div></div>
-    <div class="pv-car ${x.kind === 'reel' ? 'reel' : ''}"><div class="pv-slides">${sl.length ? sl.map((m) => m.video ? `<video src="${esc(m.url)}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls playsinline autoplay muted loop></video>` : `<img src="${esc(m.url)}" alt="">`).join('') : '<div class="pv-empty">Material en producción</div>'}</div>${sl.length > 1 ? `<button class="pv-arr l" data-p="sl" data-d="-1" aria-label="Foto anterior">${ic('left')}</button><button class="pv-arr r" data-p="sl" data-d="1" aria-label="Foto siguiente">${ic('right')}</button><span class="pv-cnt">1/${sl.length}</span><div class="pv-dots">${sl.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>
+    <div class="pv-car ${x.kind === 'reel' ? 'reel' : ''}"><div class="pv-slides">${sl.length ? sl.map((m) => m.video ? `<video src="${esc(mediaSrc(m))}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls playsinline autoplay muted loop></video>` : `<img src="${esc(mediaSrc(m))}" alt="">`).join('') : '<div class="pv-empty">Material en producción</div>'}</div>${sl.length > 1 ? `<button class="pv-arr l" data-p="sl" data-d="-1" aria-label="Foto anterior">${ic('left')}</button><button class="pv-arr r" data-p="sl" data-d="1" aria-label="Foto siguiente">${ic('right')}</button><span class="pv-cnt">1/${sl.length}</span><div class="pv-dots">${sl.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>
     <div class="pv-acts">${ic('heart')}${ic('chat')}${ic('send')}<span style="flex:1"></span>${ic('save')}</div>
     <div class="pv-cap"><b>${handle}</b> ${esc(x.copy) || '<span style="opacity:.5">Copy en proceso</span>'}</div>
     <div class="pv-date">${x.date ? esc(x.date) : ''}</div>`; };
