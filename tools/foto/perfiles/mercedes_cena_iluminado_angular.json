@@ -1,0 +1,84 @@
+{
+  "nombre": "Mercedes Cena iluminada - Sony angular",
+  "origen": "Derivado de mercedes_noche (CLA oct 2026) para la Cena Autos Clasicos (nov 2026): salon muy iluminado. Sin calibrar contra ediciones de Monse.",
+  "base": {
+    "WhiteBalance": "As Shot",
+    "Contrast2012": 10,
+    "Highlights2012": -35,
+    "Shadows2012": 15,
+    "Whites2012": -20,
+    "Blacks2012": 5,
+    "Texture": 5,
+    "Clarity2012": 5,
+    "Dehaze": 0,
+    "Vibrance": 0,
+    "Saturation": 0,
+    "ParametricShadows": 0,
+    "ParametricDarks": -5,
+    "ParametricLights": 10,
+    "ParametricHighlights": 0,
+    "ParametricShadowSplit": 25,
+    "ParametricMidtoneSplit": 50,
+    "ParametricHighlightSplit": 75,
+    "Sharpness": 40,
+    "SharpenRadius": 1,
+    "SharpenDetail": 25,
+    "SharpenEdgeMasking": 0,
+    "LuminanceSmoothing": 0,
+    "ColorNoiseReduction": 25,
+    "ColorNoiseReductionDetail": 50,
+    "ColorNoiseReductionSmoothness": 50,
+    "LensProfileEnable": 1,
+    "AutoLateralCA": 0,
+    "ToneCurveName2012": "Custom",
+    "ToneCurvePV2012": [
+      [
+        0,
+        0
+      ],
+      [
+        102,
+        96
+      ],
+      [
+        178,
+        176
+      ],
+      [
+        255,
+        255
+      ]
+    ]
+  },
+  "exposicion": {
+    "nota": "Referencia = mediana de la sesion (lum_ref null); levantar poco porque la sala estaba muy iluminada.",
+    "mediana": 0.15,
+    "pendiente": 0.33,
+    "lum_ref": null,
+    "min": -1.5,
+    "max": 1.5
+  },
+  "seleccion": {
+    "ventana_rafaga_seg": 4,
+    "hash_max_dif": 70,
+    "ojos_cerrados": 0.75,
+    "nitidez_min_cara": 4,
+    "nitidez_min_general": 25,
+    "nitidez_rel_rafaga": 0.35,
+    "lum_min": 0.015,
+    "lum_max": 0.9,
+    "mirada_abajo_max": 1.01,
+    "cara_min_juicio": 0.04
+  },
+  "recorte": {
+    "enderezar_min_grados": 0.8,
+    "enderezar_max_grados": 4.0,
+    "enderezar_conf_min": 3.0,
+    "reencuadre_area_max": 0.85,
+    "reencuadre_area_min": 0.45,
+    "cara_min_ancho": 0.025,
+    "margen": 0.08,
+    "reencuadre_auto": false,
+    "sugerir_area_max": 0.5
+  }
+}
