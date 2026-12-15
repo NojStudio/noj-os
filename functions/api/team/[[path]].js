@@ -147,13 +147,18 @@ async function listPosts(env, W, cid) {
 async function createPost(env, W, me, cid, b) {
   const c = await clientOf(env, W, cid);
   if (!c) return fail(404, 'Cliente no encontrado');
-  const max = await env.DB.prepare('SELECT coalesce(max(number),0) n FROM posts WHERE client_id=?').bind(cid).first();
-  const pid = id('p_');
   const kind = KINDS.includes(b.kind) ? b.kind : 'foto';
+  // Las historias llevan su propia serie: una historia nueva no empuja el contador del feed, ni al revés.
+  const max = await env.DB.prepare(
+    kind === 'historia'
+      ? "SELECT coalesce(max(number),0) n FROM posts WHERE client_id=? AND kind='historia'"
+      : "SELECT coalesce(max(number),0) n FROM posts WHERE client_id=? AND kind!='historia'"
+  ).bind(cid).first();
+  const pid = id('p_');
   await env.DB.prepare(
     'INSERT INTO posts (id, client_id, number, title, kind, publish_on, status, copy, location, owner_member, notes, extra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
   ).bind(pid, cid, max.n + 1, String(b.title || 'Nueva publicación').slice(0, 200), kind, /^\d{4}-\d{2}-\d{2}$/.test(b.publish_on || '') ? b.publish_on : null, 'borrador', String(b.copy || '').slice(0, 2200), c.location || '', me.id, String(b.notes || '').slice(0, 4000), b.extra && typeof b.extra === 'object' ? JSON.stringify(b.extra).slice(0, 4000) : null).run();
-  await logActivity(env, { workspace_id: W, client_id: cid, post_id: pid, actor: me.name, kind: 'post.new', text: `${me.name} creó P${max.n + 1} · ${b.title || 'Nueva publicación'}` });
+  await logActivity(env, { workspace_id: W, client_id: cid, post_id: pid, actor: me.name, kind: 'post.new', text: `${me.name} creó ${kind === 'historia' ? 'H' : 'P'}${max.n + 1} · ${b.title || 'Nueva publicación'}` });
   return getPost(env, W, pid);
 }
 

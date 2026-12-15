@@ -379,7 +379,7 @@ function parrilla() {
     const hs = app.posts.filter((x) => isH(x) && x.publish_on === d).sort((a, b) => a.number - b.number);
     return `<div class="daycol ${cls}"><button class="day ${cls} ${post ? 'has' : ''} ${post && post.id === app.sel ? 'on' : ''}" data-act="${post ? 'pick' : 'new-post'}" data-id="${post ? post.id : ''}" data-date="${d}" aria-label="${label(d)}${post ? ' · P' + post.number + ' ' + esc(post.title) : ' · agregar publicación'}">
       <span class="hd"><span class="wd">${WD[dd.getUTCDay()]}</span><span class="n">${dd.getUTCDate()}</span></span>
-      ${post ? `<span class="chip">${post.media[0] && !post.media[0].video ? `<img src="${esc(post.media[0].url)}" alt="" loading="lazy">` : `<span class="noimg">${esc(post.title)}</span>`}<span class="lb"><i style="background:${stc(post.status)}"></i>P${post.number}<span class="k"> · ${KIND[post.kind]}</span></span></span>` : '<span class="add">+</span>'}</button>
+      ${post ? `<span class="chip">${post.media[0] && !post.media[0].video ? `<img src="${esc(post.media[0].url)}" alt="" loading="lazy">` : `<span class="noimg">${esc(post.title)}</span>`}<span class="lb"><i style="background:${stc(post.status)}"></i>${code(post)}<span class="k"> · ${KIND[post.kind]}</span></span></span>` : '<span class="add">+</span>'}</button>
       <div class="hlane">${hs.map((h) => `<button class="hchip ${h.id === app.sel ? 'on' : ''}" data-act="pick" data-id="${h.id}" title="${code(h)} · ${esc(h.title)} · ${ST[h.status]}"><i style="background:${stc(h.status)}"></i>${code(h)}<span> · ${esc(h.title)}</span></button>`).join('')}<button class="hadd" data-act="new-story" data-date="${d}" aria-label="Agregar historia el ${label(d)}">+ historia</button></div></div>`; }).join('');
   // grid del perfil: lo publicado + lo programado hasta el fin del periodo
   const fd = feed(p), grid = fd.list;
@@ -445,10 +445,10 @@ const phTiles = (n) => '<span class="tile ph"><span class="noimg">Próxima</span
 
 function tile(x) {
   const m = x.media[0];
-  return `<button class="tile ${x.status === 'pub' ? 'pub' : ''} ${x._next ? 'next' : ''} ${x.id === app.sel ? 'sel' : ''}" data-act="pick" data-id="${x.id}" aria-label="P${x.number} · ${esc(x.title)} · ${ST[x.status]}">
-    ${m ? thumb(m, true) : `<span class="noimg">P${x.number}<br>${esc(x.title)}</span>`}
+  return `<button class="tile ${x.status === 'pub' ? 'pub' : ''} ${x._next ? 'next' : ''} ${x.id === app.sel ? 'sel' : ''}" data-act="pick" data-id="${x.id}" aria-label="${code(x)} · ${esc(x.title)} · ${ST[x.status]}">
+    ${m ? thumb(m, true) : `<span class="noimg">${code(x)}<br>${esc(x.title)}</span>`}
     ${x.kind === 'reel' ? REEL : x.kind === 'carr' ? CARR : ''}
-    <span class="pn">P${x.number}</span><span class="st" style="color:${stc(x.status)}"><i></i>${ST[x.status]}</span></button>`;
+    <span class="pn">${code(x)}</span><span class="st" style="color:${stc(x.status)}"><i></i>${ST[x.status]}</span></button>`;
 }
 
 function inspector() {
@@ -537,7 +537,7 @@ function openSend() {
   el.innerHTML = `<form class="modal" data-form="send" role="dialog" aria-label="Enviar a aprobación">
     <div class="mh"><div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">Enviar a aprobación · ${app.per.type}</span><div class="h2">${esc(c.name)}<br><em style="font-style:italic">${periodLabel(app.per.type, p)}</em></div></div><button type="button" class="iconbtn" data-act="close-modal" aria-label="Cerrar">${ic('x')}</button></div>
     <div class="mb">
-      <div class="sendlist">${inP.map((x) => { const ok = ['lista', 'cambio'].includes(x.status); return `<div class="r ${ok ? '' : 'off'}"><span class="chk ${ok ? 'on' : ''}">${ok ? '✓' : ''}</span>${x.media[0] && !x.media[0].video ? `<img src="${esc(x.media[0].url)}" alt="">` : '<span class="ph"></span>'}<span style="flex:1;min-width:0">P${x.number} · ${esc(x.title)}</span><span class="s" style="color:${ok ? 'var(--lista)' : stc(x.status)}">${ok ? 'Se envía' : ST[x.status]}</span></div>`; }).join('') || '<div class="empty">No hay publicaciones en este periodo.</div>'}</div>
+      <div class="sendlist">${inP.map((x) => { const ok = ['lista', 'cambio'].includes(x.status); return `<div class="r ${ok ? '' : 'off'}"><span class="chk ${ok ? 'on' : ''}">${ok ? '✓' : ''}</span>${x.media[0] && !x.media[0].video ? `<img src="${esc(x.media[0].url)}" alt="">` : '<span class="ph"></span>'}<span style="flex:1;min-width:0">${code(x)} · ${esc(x.title)}</span><span class="s" style="color:${ok ? 'var(--lista)' : stc(x.status)}">${ok ? 'Se envía' : ST[x.status]}</span></div>`; }).join('') || '<div class="empty">No hay publicaciones en este periodo.</div>'}</div>
       <span class="mu">Lo que no está listo le aparece al cliente como «En producción» y se envía después.</span>
       <div class="form"><label>Correo de quien aprueba<input name="sent_to" type="email" value="${esc(c.approver_email)}" placeholder="correo@cliente.com"></label><label>Responder antes de<input name="due_at" type="date" value="${due}"></label>
       <label class="full">Mensaje (opcional)<textarea name="message" rows="2" placeholder="Ej. Esta quincena incluye el reel de la barra."></textarea></label></div>
@@ -684,7 +684,7 @@ function openPresent() {
   const slidesOf = (x) => { const v = x.media.filter((m) => m.video), im = x.media.filter((m) => !m.video); return x.kind === 'reel' && v.length ? [{ ...v[0], poster: v[0].poster || (im[0] && mediaSrc(im[0])) }] : x.media; };
   const post = (x) => { const sl = slidesOf(x); return `<div class="pv-top"><button data-p="back" aria-label="Volver al perfil">${ic('left')}</button><span>Publicaciones</span><i></i></div>
     <div class="pv-h">${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : '<span></span>'}<div><b>${handle}</b><small>${esc(x.location || '')}</small></div></div>
-    <div class="pv-car ${x.kind === 'reel' ? 'reel' : ''}"><div class="pv-slides">${sl.length ? sl.map((m) => m.video ? `<video src="${esc(mediaSrc(m))}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls playsinline autoplay muted loop></video>` : `<img src="${esc(mediaSrc(m))}" alt="">`).join('') : '<div class="pv-empty">Material en producción</div>'}</div>${sl.length > 1 ? `<button class="pv-arr l" data-p="sl" data-d="-1" aria-label="Foto anterior">${ic('left')}</button><button class="pv-arr r" data-p="sl" data-d="1" aria-label="Foto siguiente">${ic('right')}</button><span class="pv-cnt">1/${sl.length}</span><div class="pv-dots">${sl.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>
+    <div class="pv-car ${x.kind === 'reel' ? 'reel' : ''}${isH(x) ? ' vert' : ''}"><div class="pv-slides">${sl.length ? sl.map((m) => m.video ? `<video src="${esc(mediaSrc(m))}" ${m.poster ? `poster="${esc(m.poster)}"` : ''} controls playsinline autoplay muted loop></video>` : `<img src="${esc(mediaSrc(m))}" alt="">`).join('') : '<div class="pv-empty">Material en producción</div>'}</div>${sl.length > 1 ? `<button class="pv-arr l" data-p="sl" data-d="-1" aria-label="Foto anterior">${ic('left')}</button><button class="pv-arr r" data-p="sl" data-d="1" aria-label="Foto siguiente">${ic('right')}</button><span class="pv-cnt">1/${sl.length}</span><div class="pv-dots">${sl.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div>` : ''}</div>
     <div class="pv-acts">${ic('heart')}${ic('chat')}${ic('send')}<span style="flex:1"></span>${ic('save')}</div>
     <div class="pv-cap"><b>${handle}</b> ${esc(x.copy) || '<span style="opacity:.5">Copy en proceso</span>'}</div>
     <div class="pv-date">${x.date ? esc(x.date) : ''}</div>`; };
@@ -715,7 +715,7 @@ function openPano() {
   const el = document.createElement('div'); el.className = 'scrim'; el.id = 'pano';
   const imgs = d.media.filter((m) => !m.video);
   el.innerHTML = `<div class="modal wide" role="dialog" aria-label="Panorámica a carrusel">
-    <div class="mh"><div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">P${d.number} · ${esc(d.title)}</span><div class="h2">Panorámica a carrusel</div></div><button class="iconbtn" data-x="close" aria-label="Cerrar">${ic('x')}</button></div>
+    <div class="mh"><div style="display:flex;flex-direction:column;gap:6px"><span class="eyebrow">${code(d)} · ${esc(d.title)}</span><div class="h2">Panorámica a carrusel</div></div><button class="iconbtn" data-x="close" aria-label="Cerrar">${ic('x')}</button></div>
     <div class="mb">
       <div class="row pano-src"><label class="btn sm">${ic('up')}Subir foto<input type="file" accept="image/*" class="sr" id="panofile"></label>${imgs.map((m) => `<button class="pthumb" data-x="use" data-url="${esc(m.url)}"><img src="${esc(m.url)}" alt=""></button>`).join('')}<span class="dim" style="font-size:12.5px">${imgs.length ? 'o usa una de esta publicación' : ''}</span></div>
       <div class="pano-stage" id="pstage"><canvas id="pcv"></canvas><div class="pano-hint">Sube o elige una foto horizontal</div></div>
@@ -802,7 +802,7 @@ function openCampaign() {
   const results = () => { const r = S.res; return `<div class="mb"><div class="csum"><b>${esc(S.name)}</b><span>${esc(r.summary || '')}</span></div>
     <div class="clist">${r.posts.map((x, i) => { const taken = app.posts.find((y) => y.publish_on === x.date); return `<article class="cpost">
       <label class="cchk"><input type="checkbox" data-i="${i}" checked></label>
-      <div class="cbody"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="date" data-k="date" data-i="${i}" value="${esc(x.date)}" style="width:auto"><select data-k="kind" data-i="${i}" style="width:auto">${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${k === x.kind ? 'selected' : ''}>${v}</option>`).join('')}</select>${taken ? `<span class="warn">Ese día ya está P${taken.number}</span>` : ''}</div>
+      <div class="cbody"><div class="row" style="gap:8px;flex-wrap:wrap"><input type="date" data-k="date" data-i="${i}" value="${esc(x.date)}" style="width:auto"><select data-k="kind" data-i="${i}" style="width:auto">${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${k === x.kind ? 'selected' : ''}>${v}</option>`).join('')}</select>${taken ? `<span class="warn">Ese día ya está ${code(taken)}</span>` : ''}</div>
       <input data-k="title" data-i="${i}" value="${esc(x.title)}" class="ctitle">
       <p class="mu">${esc(x.idea || '')}</p>
       <textarea data-k="copy" data-i="${i}" rows="3">${esc(x.copy || '')}</textarea>
