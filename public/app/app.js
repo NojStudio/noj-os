@@ -38,6 +38,19 @@ const isH = (x) => x && x.kind === 'historia';
 // Código visible: P# para publicaciones del feed, H# para historias (numeradas aparte, en orden de creación).
 const code = (x) => { if (!isH(x)) return 'P' + String(x.number).padStart(2, '0'); const hs = (app.posts || []).filter(isH).sort((a, b) => a.number - b.number); const i = hs.findIndex((h) => h.id === x.id); return 'H' + String(i >= 0 ? i + 1 : '?').padStart(2, '0'); };
 const HTYPE = { diseno: 'Diseño', material: 'Solo material' };
+// Diseño: piezas sueltas que no son publicación (flyers, cartas, tarjetas). Todas miden 1080 de ancho; cambia el alto.
+// Las impresas se descargan en alta (sc = escala) y llevan medida de papel para el PDF.
+const FMT = {
+  '4:5': { l: 'Post · 4:5', h: 1350 }, '1:1': { l: 'Cuadrado · 1:1', h: 1080 }, '9:16': { l: 'Historia · 9:16', h: 1920 },
+  carta: { l: 'Carta · 21.6 × 27.9 cm', h: 1398, paper: '8.5in 11in', sc: 2.5 },
+  media: { l: 'Media carta · 14 × 21.6 cm', h: 1669, paper: '5.5in 8.5in', sc: 2 },
+  a4: { l: 'A4 · 21 × 29.7 cm', h: 1527, paper: '210mm 297mm', sc: 2.5 },
+  a5: { l: 'A5 · 14.8 × 21 cm', h: 1527, paper: '148mm 210mm', sc: 1.8 },
+  tarjeta: { l: 'Tarjeta · 10 × 15 cm', h: 1620, paper: '4in 6in', sc: 1.5 },
+};
+const D_KIND = { flyer: 'Flyer', carta: 'Carta o menú', tarjeta: 'Tarjeta', invitacion: 'Invitación', cartel: 'Cartel', otro: 'Otro' };
+const D_ST = { borrador: 'Borrador', revision: 'En revisión', lista: 'Lista', entregada: 'Entregada' };
+const D_STC = { borrador: 'var(--borrador)', revision: 'var(--aprob)', lista: 'var(--lista)', entregada: 'var(--ok)' };
 const weekOf = (s0) => { const dd = D(s0), dow = (dd.getUTCDay() + 6) % 7, st = add(s0, -dow); return { start: st, end: add(st, 6) }; };
 const TASK_ST = { pendiente: 'Pendiente', en_proceso: 'En proceso', en_espera: 'En espera', terminado: 'Terminado · sin enviar', cerrado: 'Cerrado' };
 const stc = (s) => `var(--${s})`;
@@ -339,6 +352,7 @@ async function loadClient(cid) {
   }
   if (app.ctab === 'pendientes') app.tasks = await api('/tasks');
   if (app.ctab === 'envios') app.requests = await api('/clients/' + cid + '/requests');
+  if (app.ctab === 'diseno') app.designs = await api('/clients/' + cid + '/designs');
   if (!app.sel) { const p = period(app.per.type, app.per.anchor); const first = posts.filter((x) => x.publish_on >= p.start && x.publish_on <= p.end).sort((a, b) => a.number - b.number)[0]; app.sel = first ? first.id : posts[0] && posts[0].id; }
   if (app.sel && app.ctab === 'parrilla') app.detail = await api('/posts/' + app.sel);
   renderClient();
@@ -347,15 +361,16 @@ async function loadClient(cid) {
 
 function renderClient() {
   const c = app.client, owner = member(c.owner_member);
-  const tabs = [['parrilla', 'Parrilla'], ['pendientes', 'Pendientes'], ['envios', 'Envíos'], ['ficha', 'Ficha de marca']];
+  const tabs = [['parrilla', 'Parrilla'], ['pendientes', 'Pendientes'], ['envios', 'Envíos'], ['diseno', 'Diseño'], ['ficha', 'Ficha de marca']];
   const head = `<div class="chead">
     <div class="between"><div class="who">${c.avatar ? `<img src="${esc(c.avatar)}" alt="">` : '<span class="ph"></span>'}<div><h1 class="h1">${esc(c.name)}</h1><div class="meta">${esc([c.handle && '@' + c.handle, c.services, owner && 'Responsable: ' + owner.name].filter(Boolean).join('  ·  '))}</div></div></div>
-    ${app.ctab === 'parrilla' ? `<div class="row">${agentOn('campana') ? `<button class="btn" data-act="campaign">${ic('grid')}Planear campaña</button>` : ''}<button class="btn" data-act="new-post">${ic('plus')}Publicación</button><button class="btn" data-act="new-story">${ic('plus')}Historia</button><button class="btn pri" data-act="open-send">${ic('send')}Enviar a aprobación</button></div>` : ''}</div>
+    ${app.ctab === 'parrilla' ? `<div class="row">${agentOn('campana') ? `<button class="btn" data-act="campaign">${ic('grid')}Planear campaña</button>` : ''}<button class="btn" data-act="new-post">${ic('plus')}Publicación</button><button class="btn" data-act="new-story">${ic('plus')}Historia</button><button class="btn pri" data-act="open-send">${ic('send')}Enviar a aprobación</button></div>` : ''}${app.ctab === 'diseno' ? `<div class="row"><button class="btn pri" data-act="dz-new">${ic('plus')}Nueva pieza</button></div>` : ''}</div>
     <nav class="tabs">${tabs.map(([k, l]) => `<a href="#/c/${c.id}/${k}" class="${app.ctab === k ? 'on' : ''}">${l}</a>`).join('')}</nav></div>`;
   let body = '';
   if (app.ctab === 'parrilla') body = parrilla();
   if (app.ctab === 'pendientes') body = `<div class="page">${agentOn('seguimiento') ? `<section class="card"><div class="agent-inline between"><span class="row" style="gap:14px;flex-wrap:nowrap"><span class="mono-mark">Se</span><span><b style="font-weight:500">Seguimiento de pendientes</b><br><span class="mu" style="font-size:13px">Redacta el recordatorio para ${esc(c.approver_name || 'el cliente')} con todo lo que espera su respuesta.</span></span></span><button class="btn sm agentb" data-act="nudge">${ic('pen')}Redactar recordatorio</button></div>${app.nudge ? `<div style="padding:0 18px 18px;display:flex;flex-direction:column;gap:10px"><textarea id="nudge" rows="6" class="copy">${esc(app.nudge)}</textarea><div class="row"><button class="btn sm pri" data-act="copy-nudge">${ic('link')}Copiar mensaje</button><span class="dim">Pégalo en WhatsApp o correo</span></div></div>` : ''}</section>` : ''}${taskBar(c.id)}<section class="card">${taskGroups(filterTasks(app.tasks, c.id), false, TF.show === 'terminados' || TF.show === 'todos')}</section></div>`;
   if (app.ctab === 'envios') body = envios();
+  if (app.ctab === 'diseno') body = disenoTab();
   if (app.ctab === 'ficha') body = ficha();
   $('#root').innerHTML = shell(head + body, `<a href="#/hoy">Clientes</a><span class="sep">/</span><b>${esc(c.name)}</b>`);
   wireUpload();
@@ -508,6 +523,40 @@ function envios() {
     <button class="btn sm" data-act="copy-link" data-link="${esc(r.link)}">${ic('link')}Copiar link</button><a class="btn sm" href="${esc(r.link)}" target="_blank" rel="noopener">${ic('eye')}Abrir</a></div>`).join('') || '<div class="empty">Todavía no se ha enviado ninguna parrilla.</div>'}</div></section></div>`;
 }
 
+// ================= DISEÑO (piezas sueltas) =================
+const DZF = [['todas', 'Todas'], ['proceso', 'En proceso'], ['lista', 'Listas'], ['entregada', 'Entregadas']];
+function disenoTab() {
+  const all = app.designs || [], f = app.dfilter || 'todas';
+  const list = all.filter((x) => f === 'todas' || (f === 'proceso' ? ['borrador', 'revision'].includes(x.status) : x.status === f));
+  const n = (k) => all.filter((x) => k === 'todas' || (k === 'proceso' ? ['borrador', 'revision'].includes(x.status) : x.status === k)).length;
+  const card = (x) => { const o = member(x.owner), fm = FMT[x.format] || FMT.carta;
+    return `<article class="dz-card">
+      <button class="dz-cover" data-act="dz-open" data-id="${x.id}" aria-label="Abrir ${esc(x.title)}"><span class="dz-paper" style="aspect-ratio:1080/${fm.h}">${x.cover ? `<img src="${esc(x.cover)}" alt="" loading="lazy">` : `<span class="dz-noimg">${esc(x.title)}</span>`}</span></button>
+      <div class="dz-meta"><b>${esc(x.title)}</b><span class="dim">${esc(D_KIND[x.kind] || x.kind)} · ${esc(fm.l.split(' · ')[0])}${x.pages > 1 ? ` · ${x.pages} páginas` : ''}</span>
+        <div class="between"><span class="row" style="gap:8px"><span class="dz-st" style="color:${D_STC[x.status]}"><i></i>${D_ST[x.status]}</span>${avatar(o, 22)}</span><span class="dim" style="font-size:12px">${esc(ago(x.updated_at))}</span></div>
+        <div class="dz-acts">${x.files.length ? `<button class="btn sm" data-act="dz-dl" data-id="${x.id}">${ic('up')}Descargar</button>` : ''}<button class="iconbtn" data-act="dz-dup" data-id="${x.id}" aria-label="Duplicar" title="Duplicar">${ic('copyi')}</button><button class="iconbtn" data-act="dz-del" data-id="${x.id}" aria-label="Borrar" title="Borrar">${ic('trash')}</button></div></div></article>`; };
+  return `<div class="page"><div class="dz-top"><div class="seg" role="group" aria-label="Filtrar piezas">${DZF.map(([k, l]) => `<button class="${f === k ? 'on' : ''}" data-act="dz-filter" data-v="${k}">${l}<span class="ct">${n(k)}</span></button>`).join('')}</div>
+    <span class="mu" style="font-size:13px">Flyers, cartas, tarjetas y todo lo que no va directo a la parrilla.</span></div>
+    ${list.length ? `<div class="dz-grid">${list.map(card).join('')}</div>` : `<section class="card"><div class="empty">${all.length ? 'No hay piezas con este filtro.' : `Todavía no hay piezas de diseño para ${esc(app.client.name)}.<br><button class="btn pri" data-act="dz-new" style="margin-top:16px">${ic('plus')}Nueva pieza</button>`}</div></section>`}</div>`;
+}
+function openNewDesign() {
+  const c = app.client, el = document.createElement('div'); el.className = 'scrim'; el.id = 'modal';
+  el.innerHTML = `<form class="modal" data-form="dz-new" role="dialog" aria-label="Nueva pieza de diseño">
+    <div class="mh"><div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">Diseño · ${esc(c.name)}</span><div class="h2">Nueva pieza</div></div><button type="button" class="iconbtn" data-act="close-modal" aria-label="Cerrar">${ic('x')}</button></div>
+    <div class="mb"><div class="form">
+      <label class="full">Nombre<input name="title" required placeholder="Ej. Carta navideña" autocomplete="off"></label>
+      <label>Tipo<select name="kind">${Object.entries(D_KIND).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label>
+      <label>Formato<select name="format">${Object.entries(FMT).map(([k, v]) => `<option value="${k}" ${k === 'carta' ? 'selected' : ''}>${v.l}</option>`).join('')}</select></label>
+      <label>Responsable<select name="owner">${app.me.members.map((m) => `<option value="${m.id}" ${m.id === app.me.member.id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></label>
+      <label class="full">Brief (opcional)<textarea name="brief" rows="4" placeholder="Qué pidió el cliente, textos, fechas, precios… Lo usa el agente para proponer la pieza."></textarea></label></div>
+      <span class="mu" style="font-size:13px">Usa el kit de marca de ${esc(c.name)}. El formato se puede cambiar después dentro del editor.</span></div>
+    <div class="mf"><span></span><div class="row"><button type="button" class="btn" data-act="close-modal">Cancelar</button><button class="btn pri">${ic('pen')}Crear y diseñar</button></div></div></form>`;
+  document.body.appendChild(el); setTimeout(() => el.querySelector('input[name=title]').focus(), 50);
+}
+async function downloadFiles(files, base) {
+  for (const f of files) { const a = document.createElement('a'); a.href = f.url || URL.createObjectURL(f.blob); a.download = f.name || base; document.body.appendChild(a); a.click(); a.remove(); await new Promise((r) => setTimeout(r, 350)); }
+}
+
 function ficha() {
   const c = app.client;
   return `<div class="page"><form class="card form" data-form="client" style="padding:22px">
@@ -614,6 +663,12 @@ document.addEventListener('click', async (e) => {
     else if (a === 'present') openPresent();
     else if (a === 'pano') openPano();
     else if (a === 'slides') openSlides();
+    else if (a === 'dz-new') openNewDesign();
+    else if (a === 'dz-filter') { app.dfilter = t.dataset.v; renderClient(); }
+    else if (a === 'dz-open') { t.disabled = true; const d = await api('/designs/' + t.dataset.id); t.disabled = false; openSlides(d); }
+    else if (a === 'dz-dup') { await api('/designs/' + t.dataset.id + '/duplicate', { method: 'POST' }); app.designs = await api('/clients/' + app.client.id + '/designs'); renderClient(); toast('Pieza duplicada'); }
+    else if (a === 'dz-del') { const d = app.designs.find((x) => x.id === t.dataset.id); if (await askConfirm({ title: `¿Borrar «${d.title}»?`, text: 'Se borran el diseño, sus fotos y los archivos finales guardados. Esto no se puede deshacer.' })) { await api('/designs/' + d.id, { method: 'DELETE' }); app.designs = await api('/clients/' + app.client.id + '/designs'); renderClient(); toast('Pieza borrada'); } }
+    else if (a === 'dz-dl') { const d = app.designs.find((x) => x.id === t.dataset.id); await downloadFiles(d.files, d.title); }
     else if (a.startsWith('bk-')) await bankAction(a, t);
     else if (a === 'kit-save') { app.client = await api('/clients/' + app.client.id, { method: 'PATCH', body: { brand_kit: kitFromForm() } }); toast('Kit de marca guardado'); }
     else if (a === 'campaign') openCampaign();
@@ -655,6 +710,7 @@ document.addEventListener('submit', async (e) => {
     if (f.dataset.form === 'task') { if (f.dataset.client) data.client_id = f.dataset.client; await api('/tasks', { method: 'POST', body: data }); app.tfNew = false; toast('Pendiente agregado'); route(); }
     if (f.dataset.form === 'comment') { app.detail = await api('/posts/' + app.sel + '/comments', { method: 'POST', body: { body: data.body, to_client: !!data.to_client } }); app.reply = null; renderClient(); }
     if (f.dataset.form === 'client') { app.client = await api('/clients/' + app.client.id, { method: 'PATCH', body: data }); toast('Ficha guardada'); renderClient(); }
+    if (f.dataset.form === 'dz-new') { f.querySelector('.btn.pri').disabled = true; const d = await api('/clients/' + app.client.id + '/designs', { method: 'POST', body: data }); $('#modal') && $('#modal').remove(); app.designs = await api('/clients/' + app.client.id + '/designs'); renderClient(); openSlides(d); }
     if (f.dataset.form === 'send') {
       const p = period(app.per.type, app.per.anchor);
       const r = await api('/clients/' + app.client.id + '/requests', { method: 'POST', body: { ...data, period_type: app.per.type, period_start: p.start, period_end: p.end } });
@@ -998,11 +1054,11 @@ document.addEventListener('change', async (e) => {
 
 // ================= DISEÑADOR DE SLIDES =================
 // Plantillas basadas en las piezas que ya hace el estudio: frase sobre crema o color, foto con título, momento (hora + frase), foto con texto y cierre.
-const TPL = { portada: 'Foto · título abajo', foto_arriba: 'Foto · título arriba', frase: 'Frase · claro', frase_color: 'Frase · color', centrado: 'Centrado', foto_texto: 'Foto + texto', momento: 'Momento', cierre: 'Cierre', libre: 'Libre' };
+const TPL = { portada: 'Foto · título abajo', foto_arriba: 'Foto · título arriba', frase: 'Frase · claro', frase_color: 'Frase · color', centrado: 'Centrado', foto_texto: 'Foto + texto', momento: 'Momento', cierre: 'Cierre', lista: 'Lista · menú', libre: 'Libre' };
 const TPL_OLD = { texto: 'frase', foto: 'foto_texto' };
-const BGDEF = { portada: { color: 'ink', dim: 0.55, grad: 'bottom' }, foto_arriba: { color: 'ink', dim: 0.5, grad: 'top' }, frase: { color: 'bg' }, frase_color: { color: 'ink' }, centrado: { color: 'bg' }, foto_texto: { color: 'bg', box: [0.5, 1] }, momento: { color: 'ink', dim: 0.45 }, cierre: { color: 'ink' }, libre: { color: 'ink', dim: 0.25, grad: 'bottom' } };
+const BGDEF = { portada: { color: 'ink', dim: 0.55, grad: 'bottom' }, foto_arriba: { color: 'ink', dim: 0.5, grad: 'top' }, frase: { color: 'bg' }, frase_color: { color: 'ink' }, centrado: { color: 'bg' }, foto_texto: { color: 'bg', box: [0.5, 1] }, momento: { color: 'ink', dim: 0.45 }, cierre: { color: 'ink' }, lista: { color: 'bg' }, libre: { color: 'ink', dim: 0.25, grad: 'bottom' } };
 const PHOTO_TPL = ['portada', 'foto_arriba', 'foto_texto', 'momento', 'libre'];
-const LOGO_DEF = { portada: false, foto_arriba: false, frase: true, frase_color: true, centrado: true, foto_texto: true, momento: false, cierre: true, libre: false };
+const LOGO_DEF = { portada: false, foto_arriba: false, frase: true, frase_color: true, centrado: true, foto_texto: true, momento: false, cierre: true, lista: true, libre: false };
 const COLOR = (k, v) => ({ bg: k.bg, ink: k.ink, accent: k.accent, white: '#FFFFFF', black: '#111111' }[v] || v || k.ink);
 const showLogo = (sl) => (sl.logo == null ? LOGO_DEF[sl.tpl] : sl.logo);
 // Medidas tomadas de las piezas de Garda (1080 × 1350): margen 108, logo de 300 px, rayita de 108 × 4 a 74 px del título,
@@ -1053,6 +1109,14 @@ function tplLayers(sl, H, c, kit) {
     T({ key: 'body', text: k.body, font: 'body', size: 36, color: 'bg', below: 'title', gap: 38, align: 'center', lh: 1.5, op: 0.88, x: 150, w: 780 });
     T({ key: 'kicker', text: k.kicker, font: 'label', size: 27, color: 'accent', upper: true, ls: 9, below: 'body', gap: 44, align: 'center', x: 90, w: 900 });
     if (lg) L.push({ t: 'logo', which: 'light', lock: true, x: 540 - 190, y: H - sy(330), w: 380 });
+  } else if (sl.tpl === 'lista') {
+    // Menús, cartas y precios: logo, título, rayita y renglones «nombre | descripción | precio».
+    if (lg) L.push({ t: 'logo', key: 'logo', which: 'dark', x: 540 - 120, y: sy(96), w: 240 });
+    T({ key: 'kicker', text: k.kicker, font: 'label', size: 26, color: 'accent', upper: true, ls: 8, align: 'center', x: 90, w: 900, ...(lg ? { below: 'logo', gap: 44 } : { y: sy(120) }) });
+    title({ x: 90, w: 900, size: 92, color: 'ink', align: 'center', below: 'kicker', gap: 22, lh: 1.1 });
+    L.push({ t: 'rule', key: 'rule', x: 540 - 40, w: 80, h: 3, color: 'accent', below: 'title', gap: 40 });
+    L.push({ t: 'list', key: 'body', text: k.body, size: 36, color: 'ink', below: 'rule', gap: 56, x: M, w: W, align: 'left' });
+    T({ key: 'foot', text: kit.address, font: 'label', size: 22, color: 'ink', upper: true, ls: 6, op: 0.7, y: H - sy(80), anchor: 'bottom', align: 'center', x: 90, w: 900 });
   }
   return L;
 }
@@ -1070,6 +1134,35 @@ function fillSpaced(ctx, s, x, y, ls, align) {
 }
 const imgCache = new Map();
 const getImg = (url) => { if (!url) return null; if (imgCache.has(url)) return imgCache.get(url); const im = new Image(); im.crossOrigin = 'anonymous'; const p = new Promise((r) => { im.onload = () => r(im); im.onerror = () => r(null); }); im.src = url; imgCache.set(url, p); return p; };
+// Renglones de una lista: «nombre | descripción | precio». «# Sección» abre un apartado y un renglón vacío deja aire.
+function listOps(ctx, L, kit) {
+  const z = L.size || 36, col = L.color || 'ink', ctr = L.align === 'center', list = [], rules = [];
+  const fN = `${kit.italic ? 'italic ' : ''}400 ${z}px "${kit.title}"`, fD = `400 ${Math.round(z * 0.6)}px "${kit.body}"`, fP = `400 ${Math.round(z * 0.78)}px "${kit.label}"`, fS = `400 ${Math.round(z * 0.62)}px "${kit.label}"`;
+  const ax = ctr ? L.x + L.w / 2 : L.x, rx = L.x + L.w;
+  let y = 0, first = true;
+  for (const raw of String(L.text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) { y += z * 0.6; continue; }
+    if (line.startsWith('#')) {
+      if (!first) y += z * 0.7;
+      const t = line.replace(/^#+\s*/, '').toUpperCase(); ctx.font = fS;
+      list.push({ s: t, x: ax, y, font: fS, color: 'accent', ls: z * 0.18, al: ctr ? 'center' : 'left' });
+      y += z * 0.62 * 1.3;
+      if (!ctr) rules.push({ x: L.x, y: y + z * 0.12, w: L.w });
+      y += z * 0.55; first = false; continue;
+    }
+    const [name = '', desc = '', price = ''] = line.split('|').map((x) => x.trim());
+    ctx.font = fP; const pw = price ? ctx.measureText(price).width : 0;
+    ctx.font = fN; const nl = wrapLines(ctx, name, ctr ? L.w : L.w - (price ? pw + 36 : 0), 0);
+    nl.forEach((ln, j) => list.push({ s: ln, x: ax, y: y + j * z * 1.18, font: fN, color: col, al: ctr ? 'center' : 'left' }));
+    if (price && !ctr) list.push({ s: price, x: rx, y: y + z * 0.12, font: fP, color: col, al: 'right' });
+    y += nl.length * z * 1.18;
+    if (desc) { ctx.font = fD; const dl = wrapLines(ctx, desc, ctr ? L.w * 0.86 : L.w * 0.82, 0); dl.forEach((ln, j) => list.push({ s: ln, x: ax, y: y + 4 + j * z * 0.6 * 1.4, font: fD, color: col, op: 0.72, al: ctr ? 'center' : 'left' })); y += 4 + dl.length * z * 0.6 * 1.4; }
+    if (price && ctr) { list.push({ s: price, x: ax, y: y + 6, font: fP, color: 'accent', al: 'center' }); y += 6 + z * 0.78 * 1.2; }
+    y += z * 0.62; first = false;
+  }
+  return { list, rules, h: Math.max(0, y - z * 0.62) };
+}
 async function drawSlide(ctx, sl, kit, H, c) {
   const bg = sl.bg || {};
   ctx.save(); ctx.clearRect(0, 0, 1080, H);
@@ -1101,6 +1194,20 @@ async function drawSlide(ctx, sl, kit, H, c) {
       const lim = key && await getImg('/media/' + key);
       if (lim) { const h = L.w * lim.height / lim.width; ctx.drawImage(lim, L.x, L.y, L.w, h); boxes.push({ x: L.x, y: L.y, w: L.w, h }); }
       else { const fs = Math.round(L.w / 7); ctx.font = `400 ${fs}px "${kit.label}"`; ctx.fillStyle = light ? '#fff' : COLOR(kit, 'ink'); ctx.textBaseline = 'top'; const nm = c.name.split(' ')[0].toUpperCase(); fillSpaced(ctx, nm, L.lock ? L.x + L.w / 2 : L.x, L.y, fs * 0.45, L.lock ? 'center' : 'left'); boxes.push({ x: L.x, y: L.y, w: L.w, h: fs }); }
+      if (L.key) byKey[L.key] = boxes[i];
+      continue;
+    }
+    if (L.t === 'list') {
+      const ops = listOps(ctx, L, kit), h = ops.h;
+      let y = L.y ?? 0;
+      const rb = L.below != null && ref(L.below), ra = L.above != null && ref(L.above);
+      if (rb) y = rb.h ? rb.y + rb.h + (L.gap || 0) : rb.y;
+      if (ra) y = ra.y - (L.gap || 0) - h; else if (L.vcenter != null) y = L.vcenter - h / 2; else if (L.anchor === 'bottom') y -= h;
+      ctx.textBaseline = 'top';
+      for (const o of ops.list) { ctx.font = o.font; ctx.fillStyle = COLOR(kit, o.color); ctx.globalAlpha = o.op ?? 1; fillSpaced(ctx, o.s, o.x, y + o.y, o.ls || 0, o.al); }
+      for (const r of ops.rules) { ctx.globalAlpha = 0.25; ctx.fillStyle = COLOR(kit, L.color); ctx.fillRect(r.x, y + r.y, r.w, 1.5); }
+      ctx.globalAlpha = 1;
+      boxes.push({ x: L.x, y, w: L.w, h, ink: y }); if (L.key) byKey[L.key] = boxes[i];
       continue;
     }
     const raw = (L.upper || (L.font === 'title' && kit.upper)) ? String(L.text || '').toUpperCase() : String(L.text || '');
@@ -1125,20 +1232,32 @@ async function drawSlide(ctx, sl, kit, H, c) {
   ctx.restore();
   return { layers, boxes };
 }
-function openSlides() {
-  const d = app.detail, c = app.client; if (!d) return;
+// Se abre de dos formas: sin argumento, para los slides de la publicación abierta; con una pieza de la pestaña Diseño.
+function openSlides(piece) {
+  const P = piece && piece.id ? piece : null;
+  const d = P ? { id: P.id, title: P.title, media: [], kind: 'foto' } : app.detail, c = app.client; if (!d) return;
   const kit = kitOf(c);
-  const photos = d.media.filter((m) => !m.video);
-  const S = d.design && d.design.slides && d.design.slides.length ? JSON.parse(JSON.stringify(d.design)) : { ratio: isH(d) ? '9:16' : '4:5', slides: [] };
+  const S = P ? (P.design && P.design.slides && P.design.slides.length ? JSON.parse(JSON.stringify(P.design)) : { slides: [] })
+    : d.design && d.design.slides && d.design.slides.length ? JSON.parse(JSON.stringify(d.design)) : { ratio: isH(d) ? '9:16' : '4:5', slides: [] };
+  if (P) { S.ratio = FMT[P.format] ? P.format : 'carta'; S.assets = S.assets || []; }
+  const meta = P ? { title: P.title, status: P.status } : null;
+  // Fotos a la mano: en una pieza, las suyas y las de la parrilla del cliente; en una publicación, su material.
+  const photos = P ? [...S.assets.map((a, i) => ({ id: 'own' + i, url: a.url, own: true })),
+    ...(app.posts || []).flatMap((x) => x.media.filter((m) => !m.video).map((m) => ({ id: m.id, url: m.url }))).slice(0, 30)]
+    : d.media.filter((m) => !m.video);
   S.slides.forEach((sl) => { if (TPL_OLD[sl.tpl]) { const n = newSlide(sl.tpl, sl.content, sl.bg && sl.bg.photo); Object.assign(sl, n); } });
   let cur = 0, selL = -1, last = null, dirty = false, mode = S.slides.length ? 'simple' : 'ask';
   const aiOn = agentOn('slides');
-  const H = () => (S.ratio === '1:1' ? 1080 : S.ratio === '9:16' ? 1920 : 1350);
+  const H = () => (FMT[S.ratio] || FMT['4:5']).h;
   const el = document.createElement('div'); el.className = 'slides-ed';
-  el.innerHTML = `<div class="sd-bar"><div><span class="eyebrow">${esc(c.name)} · ${code(d)} · ${esc(d.title)}</span><b>Slides de diseño</b></div>
-      <div class="row"><div class="seg" id="sd-ratio"><button data-r="4:5">4:5</button><button data-r="1:1">1:1</button><button data-r="9:16">9:16</button></div>
+  const EXP = P ? `${ic('up')}Descargar` : `${ic('up')}Exportar a la publicación`;
+  el.innerHTML = (P ? `<div class="sd-bar"><div><span class="eyebrow">${esc(c.name)} · Diseño · ${esc(D_KIND[P.kind] || P.kind)}</span><input class="sd-title" id="sd-title" value="${esc(meta.title)}" aria-label="Nombre de la pieza" autocomplete="off"></div>
+      <div class="row"><select id="sd-fmt" class="sd-sel" aria-label="Formato">${Object.entries(FMT).map(([k, v]) => `<option value="${k}" ${k === S.ratio ? 'selected' : ''}>${v.l}</option>`).join('')}</select>
+      <select id="sd-st" class="sd-sel" aria-label="Estatus">${Object.entries(D_ST).map(([k, v]) => `<option value="${k}" ${k === meta.status ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+    : `<div class="sd-bar"><div><span class="eyebrow">${esc(c.name)} · ${code(d)} · ${esc(d.title)}</span><b>Slides de diseño</b></div>
+      <div class="row"><div class="seg" id="sd-ratio"><button data-r="4:5">4:5</button><button data-r="1:1">1:1</button><button data-r="9:16">9:16</button></div>`) + `
       <button class="btn sm" data-s="mode" id="sd-mode"></button>
-      <button class="btn sm" data-s="save">Guardar</button><button class="btn sm pri" data-s="export">${ic('up')}Exportar a la publicación</button><button class="iconbtn" data-s="close" aria-label="Cerrar">${ic('x')}</button></div></div>
+      <button class="btn sm" data-s="save">Guardar</button><button class="btn sm pri" data-s="export">${EXP}</button><button class="iconbtn" data-s="close" aria-label="Cerrar">${ic('x')}</button></div></div>
     <div class="sd-ask" id="sd-ask"></div>
     <div class="sd-simple" id="sd-simple"><div class="sd-row" id="sd-row"></div>
       <form class="sd-prompt" id="sd-chat"><span class="ci" style="background:var(--tint);color:var(--accent)">${ic('spark')}</span><input name="q" autocomplete="off" placeholder="${aiOn ? 'Pide un cambio: «el 2 en vino», «título más corto», «agrega uno con el horario»…' : 'Prende el agente «Diseñador de carruseles» para pedir cambios'}" ${aiOn ? '' : 'disabled'}><button class="btn sm pri" ${aiOn ? '' : 'disabled'}>Aplicar</button></form>
@@ -1148,17 +1267,18 @@ function openSlides() {
   const cv = el.querySelector('#sd-cv'), ctx = cv.getContext('2d'), stage = el.querySelector('#sd-stage');
   const setMode = (m) => { mode = m; el.dataset.mode = m; const b = el.querySelector('#sd-mode'); b.style.display = m === 'ask' ? 'none' : ''; b.innerHTML = m === 'detail' ? `${ic('grid')}Ver todos` : `${ic('pen')}Editar a detalle`; el.querySelector('.sd-bar [data-s="export"]').disabled = !S.slides.length; if (m === 'ask') ask(); if (m === 'simple') row(); if (m === 'detail') { panel(); render(); thumbs(); } };
   const ask = () => {
-    const ex = [`Carrusel de 4 para el café para llevar: portada con foto, una frase en ${'vino'}, el horario y cierre`, 'Tres slides de la terraza, muy minimalistas, con frase en italiano', 'Momentos del día: mañana, tarde y noche con la hora grande'];
-    el.querySelector('#sd-ask').innerHTML = `<form class="sd-askc" id="sd-askf"><span class="eyebrow">Con el diseño de ${esc(c.name)}</span><h2>¿Qué carrusel necesitas?</h2>
-      <textarea name="q" rows="3" placeholder="Descríbelo como se lo dirías al equipo…" ${aiOn ? '' : 'disabled'}>${esc(S.lastAsk || '')}</textarea>
+    const ex = P ? ['Carta navideña: cena de Nochebuena en tres tiempos con precio por persona', 'Flyer de la posada: fecha, horario, dirección y una foto del lugar', 'Tarjeta de felicitación de fin de año para clientes, frente y vuelta']
+      : [`Carrusel de 4 para el café para llevar: portada con foto, una frase en ${'vino'}, el horario y cierre`, 'Tres slides de la terraza, muy minimalistas, con frase en italiano', 'Momentos del día: mañana, tarde y noche con la hora grande'];
+    el.querySelector('#sd-ask').innerHTML = `<form class="sd-askc" id="sd-askf"><span class="eyebrow">Con el diseño de ${esc(c.name)}${P ? ' · ' + esc(FMT[S.ratio].l) : ''}</span><h2>${P ? '¿Cómo va la pieza?' : '¿Qué carrusel necesitas?'}</h2>
+      <textarea name="q" rows="3" placeholder="Descríbelo como se lo dirías al equipo…" ${aiOn ? '' : 'disabled'}>${esc(S.lastAsk || (P ? P.brief : '') || '')}</textarea>
       <div class="sd-ex">${ex.map((x) => `<button type="button" data-s="ex">${esc(x)}</button>`).join('')}</div>
-      <div class="between"><label class="row mu" style="gap:8px;font-size:13px">Slides <select name="n" style="width:auto"><option value="">Que lo decida la IA</option>${[2, 3, 4, 5, 6, 8].map((n) => `<option>${n}</option>`).join('')}</select></label>
+      <div class="between"><label class="row mu" style="gap:8px;font-size:13px">${P ? 'Páginas' : 'Slides'} <select name="n" style="width:auto"><option value="">Que lo decida la IA</option>${(P ? [1, 2, 3, 4] : [2, 3, 4, 5, 6, 8]).map((n) => `<option>${n}</option>`).join('')}</select></label>
       <div class="row"><button type="button" class="btn ghost" data-s="blank">Empezar en blanco</button><button class="btn pri" ${aiOn ? '' : 'disabled'}>${ic('spark')}Generar</button></div></div>
-      ${aiOn ? `<span class="dim" style="font-size:12px">Usa el kit de marca, el copy y las fotos de ${code(d)}. Luego lo ajustas pidiéndolo o a detalle.</span>` : '<span class="dim" style="font-size:12px">Para generarlo con IA prende el agente «Diseñador de carruseles» en Agentes.</span>'}</form>`;
+      ${aiOn ? `<span class="dim" style="font-size:12px">${P ? 'Usa el kit de marca, el brief y las fotos de la pieza.' : `Usa el kit de marca, el copy y las fotos de ${code(d)}.`} Luego lo ajustas pidiéndolo o a detalle.</span>` : '<span class="dim" style="font-size:12px">Para generarlo con IA prende el agente «Diseñador de carruseles» en Agentes.</span>'}</form>`;
   };
   const row = async () => {
     const r = el.querySelector('#sd-row');
-    r.innerHTML = S.slides.map((_, i) => `<button class="sd-card" data-s="open" data-i="${i}" aria-label="Editar slide ${i + 1}"><canvas width="540" height="${H() / 2}"></canvas><span>${i + 1} · ${esc(TPL[S.slides[i].tpl] || '')}</span></button>`).join('') + `<button class="sd-card add" data-s="addsimple">${ic('plus')}<span>Agregar slide</span></button>`;
+    r.innerHTML = S.slides.map((_, i) => `<button class="sd-card" data-s="open" data-i="${i}" aria-label="Editar slide ${i + 1}"><canvas width="540" height="${H() / 2}"></canvas><span>${i + 1} · ${esc(TPL[S.slides[i].tpl] || '')}</span></button>`).join('') + `<button class="sd-card add" data-s="addsimple">${ic('plus')}<span>${P ? 'Agregar página' : 'Agregar slide'}</span></button>`;
     const cvs = r.querySelectorAll('canvas');
     for (let i = 0; i < S.slides.length; i++) { const x = cvs[i].getContext('2d'); x.setTransform(0.5, 0, 0, 0.5, 0, 0); await drawSlide(x, S.slides[i], kit, H(), c); }
   };
@@ -1174,15 +1294,21 @@ function openSlides() {
   };
   const panel = () => {
     const sl = S.slides[cur]; if (!sl) return; const bg = sl.bg, L = sl.layers && selL >= 0 ? sl.layers[selL] : null;
-    const LBL = { kicker: sl.tpl === 'momento' ? 'Etiqueta (ej. MAÑANA)' : 'Etiqueta', title: sl.tpl === 'momento' ? 'Hora o dato grande' : 'Título', body: sl.tpl === 'momento' ? 'Frase' : 'Texto' };
+    const LBL = { kicker: sl.tpl === 'momento' ? 'Etiqueta (ej. MAÑANA)' : 'Etiqueta', title: sl.tpl === 'momento' ? 'Hora o dato grande' : 'Título', body: sl.tpl === 'momento' ? 'Frase' : sl.tpl === 'lista' ? 'Renglones' : 'Texto' };
     const field = (k, rows) => `<label>${LBL[k]}<textarea data-c="${k}" rows="${rows}">${esc(sl.content[k] || '')}</textarea></label>`;
+    const LHINT = '<span class="dim" style="font-size:12px">Un renglón por línea: nombre | descripción | precio. Empieza con # para un título de sección; deja una línea vacía para separar.</span>';
     const colorBtns = (cur0, attr) => `<div class="sd-colors">${['bg', 'ink', 'accent', 'white', 'black'].map((v) => `<button data-${attr}="${v}" class="${cur0 === v ? 'on' : ''}" style="background:${COLOR(kit, v)}" aria-label="${v}"></button>`).join('')}</div>`;
     el.querySelector('#sd-panel').innerHTML = `
       <div class="sd-sec"><span class="lbl">Plantilla</span><div class="sd-tpls">${Object.entries(TPL).map(([k, v]) => `<button data-s="tpl" data-t="${k}" class="${sl.tpl === k ? 'on' : ''}">${v}</button>`).join('')}</div></div>
       ${sl.layers ? `<div class="sd-sec"><div class="between"><span class="lbl">Textos y capas</span><button class="btn sm ghost" data-s="reset">Volver a la plantilla</button></div>
         <div class="sd-layers">${sl.layers.map((x, i) => x.t === 'rule' ? '' : `<button data-s="sel" data-i="${i}" class="${i === selL ? 'on' : ''}">${x.t === 'logo' ? 'Logo' : esc((x.text || 'Texto vacío').slice(0, 34))}</button>`).join('')}</div>
         <button class="btn sm" data-s="addtext">${ic('plus')}Agregar texto</button></div>
-        ${L ? `<div class="sd-sec">${L.t === 'text' ? `<label>Texto<textarea data-l="text" rows="3">${esc(L.text || '')}</textarea></label>
+        ${L ? `<div class="sd-sec">${L.t === 'list' ? `<label>Renglones<textarea data-l="text" rows="10">${esc(L.text || '')}</textarea></label>${LHINT}
+          <label>Alineación<select data-l="align">${['left', 'center'].map((v, j) => `<option value="${v}" ${(L.align || 'left') === v ? 'selected' : ''}>${['Precios a la derecha', 'Centrado'][j]}</option>`).join('')}</select></label>
+          <label>Tamaño <input type="range" data-l="size" min="18" max="80" value="${L.size}"></label>
+          <label>Ancho <input type="range" data-l="w" min="300" max="1080" value="${L.w}"></label>
+          <span class="lbl">Color</span>${colorBtns(L.color, 'lc')}`
+          : L.t === 'text' ? `<label>Texto<textarea data-l="text" rows="3">${esc(L.text || '')}</textarea></label>
           <div class="sd-two"><label>Tipografía<select data-l="font"><option value="title" ${L.font === 'title' ? 'selected' : ''}>Títulos · ${esc(kit.title)}</option><option value="body" ${L.font === 'body' ? 'selected' : ''}>Textos · ${esc(kit.body)}</option><option value="label" ${L.font === 'label' ? 'selected' : ''}>Etiquetas · ${esc(kit.label)}</option></select></label>
           <label>Alineación<select data-l="align">${['left', 'center', 'right'].map((v, j) => `<option value="${v}" ${(L.align || 'left') === v ? 'selected' : ''}>${['Izquierda', 'Centro', 'Derecha'][j]}</option>`).join('')}</select></label></div>
           <label>Tamaño <input type="range" data-l="size" min="16" max="220" value="${L.size}"></label>
@@ -1192,7 +1318,7 @@ function openSlides() {
           <div class="row" style="gap:14px"><label class="row mu" style="gap:8px;font-size:13px;flex-direction:row"><input type="checkbox" data-l="upper" ${L.upper ? 'checked' : ''} style="width:auto"> Mayúsculas</label><label class="row mu" style="gap:8px;font-size:13px;flex-direction:row"><input type="checkbox" data-l="italic" ${L.italic ? 'checked' : ''} style="width:auto"> Itálica</label></div>`
           : `<label>Tamaño del logo <input type="range" data-l="w" min="60" max="700" value="${L.w}"></label><label>Versión<select data-l="which"><option value="light" ${L.which === 'light' ? 'selected' : ''}>Claro</option><option value="dark" ${L.which !== 'light' ? 'selected' : ''}>Oscuro</option></select></label>`}
           <button class="btn sm ghost danger" data-s="dell">${ic('trash')}Quitar</button></div>` : ''}`
-      : `<div class="sd-sec">${sl.tpl === 'momento' ? field('title', 1) + field('kicker', 1) + field('body', 2) : field('kicker', 1) + field('title', 2) + field('body', 3)}
+      : `<div class="sd-sec">${sl.tpl === 'momento' ? field('title', 1) + field('kicker', 1) + field('body', 2) : sl.tpl === 'lista' ? field('kicker', 1) + field('title', 2) + field('body', 12) + LHINT : field('kicker', 1) + field('title', 2) + field('body', 3)}
         <span class="dim" style="font-size:12px">Toca un texto en el slide para moverlo libremente.</span></div>`}
       <div class="sd-sec"><span class="lbl">Fondo</span>${colorBtns(bg.color, 'bc')}
         <div class="sd-photos"><button data-s="nophoto" class="${bg.photo ? '' : 'on'}">Sin foto</button>${photos.map((m) => `<button data-s="photo" data-id="${m.id}" class="${bg.src === m.id || bg.photo === m.url ? 'on' : ''}"><img src="${esc(m.url)}" alt=""></button>`).join('')}<label class="sd-upl">${ic('up')}<input type="file" accept="image/*" class="sr" id="sd-file"></label></div>
@@ -1200,7 +1326,7 @@ function openSlides() {
       <label class="row mu sd-sec" style="gap:8px;font-size:13px;flex-direction:row"><input type="checkbox" data-s="logo" ${showLogo(sl) ? 'checked' : ''} style="width:auto"> Mostrar logo</label>`;
   };
   const refresh = async () => { dirty = true; if (mode === 'detail') { panel(); await render(); thumbs(); } else if (mode === 'simple') row(); };
-  const materialize = () => { const sl = S.slides[cur]; if (sl.layers) return; sl.layers = last.layers.map((L, i) => { const b = last.boxes[i] || {}; const o = { ...L }; delete o.below; delete o.above; delete o.gap; if (o.t === 'text') { o.y = b.y; o.anchor = null; o.vcenter = null; } if (o.t === 'rule') o.y = b.y; return o; }); };
+  const materialize = () => { const sl = S.slides[cur]; if (sl.layers) return; sl.layers = last.layers.map((L, i) => { const b = last.boxes[i] || {}; const o = { ...L }; delete o.below; delete o.above; delete o.gap; if (o.t === 'text' || o.t === 'list') { o.y = b.y; o.anchor = null; o.vcenter = null; } if (o.t === 'rule') o.y = b.y; return o; }); };
   let drag = null;
   const pt = (e) => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) * 1080 / r.width, y: (e.clientY - r.top) * H() / r.height }; };
   cv.onpointerdown = (e) => { if (!last) return; const p = pt(e); cv.setPointerCapture(e.pointerId);
@@ -1214,19 +1340,36 @@ function openSlides() {
     else { sl.bg.fx = Math.min(1, Math.max(0, drag.fx - (p.x - drag.p.x) / 900)); sl.bg.fy = Math.min(1, Math.max(0, drag.fy - (p.y - drag.p.y) / 900)); }
     dirty = true; render(); };
   cv.onpointerup = () => { if (drag) { drag = null; thumbs(); } };
-  const useMedia = async (m) => { const r = await api('/posts/' + d.id + '/asset', { method: 'POST', body: { media_id: m.id } }); return r.url; };
-  const done = () => { el.remove(); window.removeEventListener('resize', fit); document.removeEventListener('keydown', key, true); };
+  const useMedia = async (m) => { const r = await api((P ? '/designs/' : '/posts/') + d.id + '/asset', { method: 'POST', body: { media_id: m.id } }); if (P) S.assets.push({ url: r.url }); return r.url; };
+  const done = async () => { el.remove(); window.removeEventListener('resize', fit); document.removeEventListener('keydown', key, true);
+    if (P && app.view === 'cliente' && app.ctab === 'diseno') { app.designs = await api('/clients/' + c.id + '/designs'); renderClient(); } };
   const close = async () => { if (dirty && !(await askConfirm({ title: '¿Salir sin guardar?', text: 'Hay cambios en los slides que no se han guardado.', ok: 'Salir sin guardar' }))) return; done(); };
   const key = (e) => { if (e.key === 'Escape' && !document.querySelector('.cscrim')) { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', key, true);
   window.addEventListener('resize', fit);
   const save = async () => {
-    for (const sl of S.slides) { const m = sl.bg.photo && photos.find((x) => x.url === sl.bg.photo); if (m) { sl.bg.photo = await useMedia(m); sl.bg.src = m.id; } }
+    for (const sl of S.slides) { const m = sl.bg.photo && photos.find((x) => x.url === sl.bg.photo); if (m && !m.own) { sl.bg.photo = await useMedia(m); sl.bg.src = m.id; } }
+    if (P) {
+      const keep = { ...S }; delete keep._t;
+      Object.assign(P, await api('/designs/' + P.id, { method: 'PATCH', body: { design: keep, title: meta.title, status: meta.status, format: S.ratio } }));
+      // Miniatura de la primera página para la galería.
+      if (S.slides.length) { const k = 0.4, off = document.createElement('canvas'); off.width = Math.round(1080 * k); off.height = Math.round(H() * k); const ox = off.getContext('2d'); ox.setTransform(k, 0, 0, k, 0, 0); await drawSlide(ox, S.slides[0], kit, H(), c);
+        const blob = await new Promise((r) => off.toBlob(r, 'image/jpeg', 0.85)); const fd = new FormData(); fd.append('file', new File([blob], 'portada.jpg', { type: 'image/jpeg' })); await api('/designs/' + P.id + '/cover', { method: 'POST', body: fd }); }
+      dirty = false; return;
+    }
     app.detail = await api('/posts/' + d.id, { method: 'PATCH', body: { design: S } }); dirty = false;
+  };
+  // Páginas en alta: las impresas salen a la escala de su formato (≈300 dpi).
+  const renderPages = async (type) => {
+    const sc = (FMT[S.ratio] || {}).sc || 1, off = document.createElement('canvas'); off.width = Math.round(1080 * sc); off.height = Math.round(H() * sc); const ox = off.getContext('2d');
+    const base = slugName(meta ? meta.title : d.title), out = [];
+    for (let j = 0; j < S.slides.length; j++) { ox.setTransform(1, 0, 0, 1, 0, 0); ox.clearRect(0, 0, off.width, off.height); ox.setTransform(sc, 0, 0, sc, 0, 0); await drawSlide(ox, S.slides[j], kit, H(), c);
+      const blob = await new Promise((r) => off.toBlob(r, type, 0.93)); out.push({ blob, name: `${base}${S.slides.length > 1 ? '_' + (j + 1) : ''}.${type === 'image/png' ? 'png' : 'jpg'}` }); }
+    return { out, w: off.width, h: off.height };
   };
   // Pedirle a la IA: crear desde una descripción o ajustar lo que ya hay.
   const runAI = async (q, n, revise) => {
-    const body = { post_id: d.id, instruction: q, photos: photos.length };
+    const body = P ? { design_id: d.id, instruction: q, photos: photos.length } : { post_id: d.id, instruction: q, photos: photos.length };
     if (n) body.n = +n;
     if (revise) body.current = S.slides.map((x) => ({ tpl: x.tpl, kicker: x.content.kicker, title: x.content.title, body: x.content.body, photo: !!x.bg.photo, color: x.bg.color }));
     const r = await api('/agents/slides/run', { method: 'POST', body });
@@ -1258,7 +1401,7 @@ function openSlides() {
   el.addEventListener('change', async (e) => { const t = e.target, sl = S.slides[cur]; if (mode !== 'detail') return;
     if (t.dataset.l && (t.tagName === 'SELECT' || t.type === 'checkbox')) { sl.layers[selL][t.dataset.l] = t.type === 'checkbox' ? t.checked : t.value; refresh(); }
     else if (t.dataset.s === 'logo') { sl.logo = t.checked; if (sl.layers && !t.checked) sl.layers = sl.layers.filter((x) => x.t !== 'logo'); else if (sl.layers) sl.layers = null; selL = -1; refresh(); }
-    else if (t.id === 'sd-file' && t.files[0]) { const fd = new FormData(); fd.append('file', t.files[0]); toast('Subiendo foto…'); try { const r = await api('/posts/' + d.id + '/asset', { method: 'POST', body: fd }); sl.bg.photo = r.url; sl.bg.src = null; if (!PHOTO_TPL.includes(sl.tpl)) { sl.bg.dim = 0.45; } refresh(); } catch (err) { toast(err.message); } } });
+    else if (t.id === 'sd-file' && t.files[0]) { const fd = new FormData(); fd.append('file', t.files[0]); toast('Subiendo foto…'); try { const r = await api((P ? '/designs/' : '/posts/') + d.id + '/asset', { method: 'POST', body: fd }); if (P) { S.assets.push({ url: r.url }); photos.unshift({ id: 'own' + Date.now(), url: r.url, own: true }); } sl.bg.photo = r.url; sl.bg.src = null; if (!PHOTO_TPL.includes(sl.tpl)) { sl.bg.dim = 0.45; } refresh(); } catch (err) { toast(err.message); } } });
   el.addEventListener('click', async (e) => {
     const b = e.target.closest('[data-s],[data-r],[data-lc],[data-bc]'); if (!b || b.closest('form') && b.tagName === 'BUTTON' && !b.dataset.s) return;
     const sl = S.slides[cur], s = b.dataset.s, i = +b.dataset.i;
@@ -1269,7 +1412,7 @@ function openSlides() {
       if (s === 'close') close();
       else if (s === 'mode') setMode(mode === 'detail' ? 'simple' : 'detail');
       else if (s === 'ex') { const ta = el.querySelector('#sd-askf textarea'); ta.value = b.textContent; ta.focus(); }
-      else if (s === 'blank') { S.slides = [newSlide('portada', { title: d.title }, photos[0] && photos[0].url), newSlide('frase', { title: 'Título.' }), newSlide('cierre', { title: 'Te esperamos.', kicker: kit.address })]; cur = 0; dirty = true; setMode('detail'); }
+      else if (s === 'blank') { S.slides = P ? blankPiece(P.kind, d.title, kit, photos[0] && photos[0].url) : [newSlide('portada', { title: d.title }, photos[0] && photos[0].url), newSlide('frase', { title: 'Título.' }), newSlide('cierre', { title: 'Te esperamos.', kicker: kit.address })]; cur = 0; dirty = true; setMode('detail'); }
       else if (s === 'open') { cur = i; selL = -1; setMode('detail'); }
       else if (s === 'addsimple') { S.slides.push(newSlide('frase', { title: 'Título.' })); cur = S.slides.length - 1; dirty = true; setMode('detail'); }
       else if (s === 'go') { cur = i; selL = -1; panel(); render(); thumbs(); }
@@ -1285,6 +1428,18 @@ function openSlides() {
       else if (s === 'nophoto') { sl.bg.photo = null; sl.bg.src = null; refresh(); }
       else if (s === 'photo') { const m = photos.find((x) => x.id === b.dataset.id); sl.bg.photo = m.url; sl.bg.src = m.id; if (!sl.bg.dim && !PHOTO_TPL.includes(sl.tpl)) sl.bg.dim = 0.45; refresh(); }
       else if (s === 'save') { b.disabled = true; await save(); b.disabled = false; toast('Slides guardados'); }
+      else if (s === 'export' && P) {
+        const how = await askDownload(!!FMT[S.ratio].paper);
+        if (!how) return;
+        b.disabled = true; b.textContent = 'Preparando…';
+        await save();
+        const { out, w, h } = await renderPages(how === 'png' ? 'image/png' : 'image/jpeg');
+        const fd = new FormData(); out.forEach((x) => fd.append('file', new File([x.blob], x.name, { type: x.blob.type })));
+        Object.assign(P, await api('/designs/' + P.id + '/files', { method: 'POST', body: fd }));
+        if (how === 'pdf') await printPages(out.map((x) => x.blob), FMT[S.ratio].paper || `${w}px ${h}px`, meta.title);
+        else await downloadFiles(out, meta.title);
+        b.disabled = false; b.innerHTML = EXP; toast(how === 'pdf' ? 'Elige «Guardar como PDF» en la ventana de impresión' : `${out.length} archivo${out.length === 1 ? '' : 's'} descargado${out.length === 1 ? '' : 's'} y guardado${out.length === 1 ? '' : 's'} en la pieza`);
+      }
       else if (s === 'export') {
         const ok = await askChoice(d.media.length);
         if (!ok) return;
@@ -1298,7 +1453,7 @@ function openSlides() {
         if (S.slides.length > 1 && app.detail.kind === 'foto') app.detail = await api('/posts/' + d.id, { method: 'PATCH', body: { kind: 'carr' } });
         app.posts = await api('/clients/' + c.id + '/posts'); dirty = false; done(); renderClient(); toast(`${files.length} slides agregados a ${code(d)}`);
       }
-    } catch (err) { toast(err.message); if (s === 'export') { b.disabled = false; b.innerHTML = `${ic('up')}Exportar a la publicación`; } }
+    } catch (err) { toast(err.message); if (s === 'export') { b.disabled = false; b.innerHTML = EXP; } }
   });
   const askChoice = (n) => new Promise((res) => {
     if (!n) return res('add');
@@ -1307,8 +1462,37 @@ function openSlides() {
     m.addEventListener('click', (e) => { const x = e.target.closest('[data-c]'); if (x || e.target === m) { m.remove(); res(x ? x.dataset.c : ''); } });
     document.body.appendChild(m);
   });
+  const askDownload = (print) => new Promise((res) => {
+    const m = document.createElement('div'); m.className = 'cscrim';
+    m.innerHTML = `<div class="confirm" role="alertdialog" aria-modal="true"><span class="ci" style="background:var(--tint);color:var(--accent)">${ic('up')}</span><h3>¿En qué formato?</h3><p>${print ? 'Para imprimir conviene el PDF: sale a la medida del papel y en alta.' : 'PNG para redes o pantallas; JPG si necesitas que pese menos.'} Las imágenes quedan guardadas en la pieza para descargarlas después.</p><div class="row" style="flex-wrap:wrap"><button class="btn" data-c="">Cancelar</button><button class="btn" data-c="jpg">JPG</button><button class="btn ${print ? '' : 'pri'}" data-c="png">PNG</button><button class="btn ${print ? 'pri' : ''}" data-c="pdf">PDF</button></div></div>`;
+    m.addEventListener('click', (e) => { const x = e.target.closest('[data-c]'); if (x || e.target === m) { m.remove(); res(x ? x.dataset.c : ''); } });
+    document.body.appendChild(m);
+  });
+  if (P) {
+    el.querySelector('#sd-title').addEventListener('input', (e) => { meta.title = e.target.value; dirty = true; });
+    el.querySelector('#sd-st').addEventListener('change', (e) => { meta.status = e.target.value; dirty = true; });
+    el.querySelector('#sd-fmt').addEventListener('change', (e) => { S.ratio = e.target.value; if (mode === 'ask') { dirty = true; ask(); } else refresh(); });
+  }
   el.querySelectorAll('#sd-ratio button').forEach((x) => x.classList.toggle('on', x.dataset.r === S.ratio));
   ensureFonts(kit).then(() => setMode(mode));
+}
+const slugName = (t) => String(t || 'pieza').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'pieza';
+// Punto de partida según el tipo de pieza.
+function blankPiece(kind, title, kit, photo) {
+  if (kind === 'carta') return [newSlide('lista', { kicker: 'Menú', title, body: '# Entrada\nPlatillo | Descripción breve | $000\n\n# Plato fuerte\nPlatillo | Descripción breve | $000\nPlatillo | Descripción breve | $000\n\n# Postre\nPlatillo | Descripción breve | $000' })];
+  if (kind === 'tarjeta') return [newSlide('frase_color', { title, kicker: kit.address }), newSlide('centrado', { title: 'Gracias por\neste año.', body: 'Un mensaje breve para tus clientes.' })];
+  if (kind === 'invitacion') return [newSlide(photo ? 'portada' : 'frase', { title, kicker: 'Fecha · hora', body: '' }, photo), newSlide('centrado', { title: 'Te esperamos.', body: 'Detalles del evento.', kicker: kit.address })];
+  return [newSlide(photo ? 'portada' : 'frase', { title, kicker: kit.address }, photo)];
+}
+// PDF sin librerías: las páginas van a un iframe con @page a la medida y se abre la ventana de imprimir.
+async function printPages(blobs, paper, title) {
+  const urls = blobs.map((b) => URL.createObjectURL(b));
+  const fr = document.createElement('iframe'); fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0'; document.body.appendChild(fr);
+  const doc = fr.contentDocument;
+  doc.open(); doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>@page{size:${paper};margin:0}html,body{margin:0;padding:0}img{display:block;width:100vw;height:100vh;object-fit:contain;break-after:page}img:last-child{break-after:auto}</style></head><body>${urls.map((u) => `<img src="${u}" alt="">`).join('')}</body></html>`); doc.close();
+  await Promise.all([...doc.images].map((im) => (im.complete ? 1 : new Promise((r) => { im.onload = im.onerror = r; }))));
+  fr.contentWindow.focus(); fr.contentWindow.print();
+  setTimeout(() => { fr.remove(); urls.forEach((u) => URL.revokeObjectURL(u)); }, 60000);
 }
 
 window.__nojDesign = { drawSlide, newSlide, kitOf, ensureFonts };

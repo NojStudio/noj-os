@@ -45,6 +45,15 @@ export async function onRequest(ctx) {
       case 'PATCH /tasks/:': return patchTask(env, W, me, p1, await body(request));
       case 'GET /activity': return listActivity(env, W, me);
       case 'POST /activity/read': return markRead(env, me);
+      case 'GET /clients/:/designs': return listDesigns(env, W, p1);
+      case 'POST /clients/:/designs': return createDesign(env, W, me, p1, await body(request));
+      case 'GET /designs/:': return getDesign(env, W, p1);
+      case 'PATCH /designs/:': return patchDesign(env, W, me, p1, await body(request));
+      case 'DELETE /designs/:': return deleteDesign(env, W, me, p1);
+      case 'POST /designs/:/duplicate': return duplicateDesign(env, W, me, p1);
+      case 'POST /designs/:/asset': return designAsset(env, W, p1, request);
+      case 'POST /designs/:/cover': return designCover(env, W, p1, request);
+      case 'POST /designs/:/files': return designFiles(env, W, me, p1, request);
       case 'GET /agents': return listAgents(env, W);
       case 'PATCH /agents/:': return toggleAgent(env, W, me, p1, await body(request));
       case 'POST /agents/:/run': return runAgent(env, W, me, p1, await body(request));
@@ -431,7 +440,14 @@ async function runAgent(env, W, me, aid, b) {
     name: String(cp.name || '').slice(0, 120), goal: String(cp.goal || '').slice(0, 800), start: String(cp.start || ''), end: String(cp.end || ''),
     days: Array.isArray(cp.days) ? cp.days.map(Number).filter((d) => d >= 0 && d <= 6) : [], count: Math.min(30, Math.max(1, Number(cp.count) || 6)),
     mix: String(cp.mix || '').slice(0, 200), notes: String(cp.notes || '').slice(0, 1500) } } };
-  if (a.needs === 'post') {
+  if (a.id === 'slides' && b.design_id) {
+    // Pieza de diseño suelta: el agente trabaja con su título, tipo, formato y brief.
+    const d = await designOf(env, W, String(b.design_id));
+    if (!d) return fail(404, 'Pieza no encontrada');
+    ctx.post = { id: null, number: '', title: d.title, copy: d.brief, notes: '', piece: { kind: d.kind, format: d.format } };
+    ctx.client = await clientOf(env, W, d.client_id);
+    ctx.comments = [];
+  } else if (a.needs === 'post') {
     ctx.post = await postOf(env, W, b.post_id);
     if (!ctx.post) return fail(404, 'Publicación no encontrada');
     ctx.client = await clientOf(env, W, ctx.post.client_id);
@@ -489,6 +505,143 @@ async function postAsset(env, W, pid, request) {
   const form = await request.formData();
   const { key } = await putFile(env, form.get('file'), folder);
   return json({ url: mediaUrl(key) });
+}
+
+// ---------- diseño: piezas sueltas (flyers, cartas, tarjetas) ----------
+const D_KINDS = ['flyer', 'carta', 'tarjeta', 'invitacion', 'cartel', 'otro'];
+const D_FORMATS = ['4:5', '1:1', '9:16', 'carta', 'media', 'a4', 'a5', 'tarjeta'];
+const D_STATUS = ['borrador', 'revision', 'lista', 'entregada'];
+const D_STATUS_LABEL = { borrador: 'Borrador', revision: 'En revisión', lista: 'Lista', entregada: 'Entregada' };
+const designOf = (env, W, did) => env.DB.prepare('SELECT * FROM designs WHERE id=? AND workspace_id=?').bind(did, W).first();
+const dFolder = (d) => `${d.workspace_id}/${d.client_id}/disenos/${d.id}`;
+const parseJ = (s, d) => { try { return s ? JSON.parse(s) : d; } catch { return d; } };
+function shapeDesign(d, full) {
+  const files = parseJ(d.files, []).map((f) => ({ ...f, url: mediaUrl(f.key) }));
+  const o = { id: d.id, client_id: d.client_id, title: d.title, kind: d.kind, format: d.format, status: d.status, brief: d.brief,
+    owner: d.owner_member, cover: mediaUrl(d.cover_key), files, created_by: d.created_by, created_at: d.created_at, updated_at: d.updated_at };
+  if (full) o.design = parseJ(d.design, null);
+  else { const ds = parseJ(d.design, null); o.pages = ds && ds.slides ? ds.slides.length : 0; }
+  return o;
+}
+async function listDesigns(env, W, cid) {
+  if (!(await clientOf(env, W, cid))) return fail(404, 'Cliente no encontrado');
+  const rows = (await env.DB.prepare('SELECT * FROM designs WHERE client_id=? AND workspace_id=? ORDER BY updated_at DESC').bind(cid, W).all()).results;
+  return json(rows.map((d) => shapeDesign(d, false)));
+}
+async function getDesign(env, W, did) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  return json(shapeDesign(d, true));
+}
+async function createDesign(env, W, me, cid, b) {
+  const c = await clientOf(env, W, cid);
+  if (!c) return fail(404, 'Cliente no encontrado');
+  const did = id('d_');
+  const kind = D_KINDS.includes(b.kind) ? b.kind : 'flyer', format = D_FORMATS.includes(b.format) ? b.format : 'carta';
+  const title = String(b.title || '').slice(0, 160) || 'Pieza nueva';
+  await env.DB.prepare('INSERT INTO designs (id, workspace_id, client_id, title, kind, format, brief, owner_member, created_by) VALUES (?,?,?,?,?,?,?,?,?)')
+    .bind(did, W, cid, title, kind, format, String(b.brief || '').slice(0, 2000), b.owner || me.id, me.name).run();
+  await logActivity(env, { workspace_id: W, client_id: cid, actor: me.name, kind: 'design.new', text: `${me.name} creó la pieza «${title}»` });
+  return getDesign(env, W, did);
+}
+async function patchDesign(env, W, me, did, b) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  const sets = [], vals = [];
+  if ('title' in b) { sets.push('title=?'); vals.push(String(b.title || '').slice(0, 160) || 'Pieza sin título'); }
+  if ('brief' in b) { sets.push('brief=?'); vals.push(String(b.brief || '').slice(0, 2000)); }
+  if ('kind' in b && D_KINDS.includes(b.kind)) { sets.push('kind=?'); vals.push(b.kind); }
+  if ('format' in b && D_FORMATS.includes(b.format)) { sets.push('format=?'); vals.push(b.format); }
+  if ('owner' in b) { sets.push('owner_member=?'); vals.push(b.owner || null); }
+  if ('status' in b && D_STATUS.includes(b.status)) { sets.push('status=?'); vals.push(b.status); }
+  if ('design' in b) { const s = b.design ? JSON.stringify(b.design) : null; if (s && s.length > 400000) return fail(413, 'El diseño es demasiado grande'); sets.push('design=?'); vals.push(s); }
+  if (!sets.length) return getDesign(env, W, did);
+  sets.push("updated_at=datetime('now')");
+  await env.DB.prepare(`UPDATE designs SET ${sets.join(', ')} WHERE id=?`).bind(...vals, did).run();
+  if ('status' in b && b.status !== d.status && D_STATUS.includes(b.status)) {
+    await logActivity(env, { workspace_id: W, client_id: d.client_id, actor: me.name, kind: 'design.status', text: `${me.name} cambió la pieza «${b.title || d.title}» a «${D_STATUS_LABEL[b.status]}»` });
+  }
+  return getDesign(env, W, did);
+}
+// Borra todo lo que la pieza tiene en R2 (fotos, portada y archivos finales).
+async function wipePrefix(env, prefix) {
+  let cursor;
+  do {
+    const r = await env.MEDIA.list({ prefix: prefix + '/', cursor });
+    if (r.objects.length) await env.MEDIA.delete(r.objects.map((o) => o.key));
+    cursor = r.truncated ? r.cursor : null;
+  } while (cursor);
+}
+async function deleteDesign(env, W, me, did) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  await wipePrefix(env, dFolder(d));
+  await env.DB.prepare('DELETE FROM designs WHERE id=?').bind(did).run();
+  await logActivity(env, { workspace_id: W, client_id: d.client_id, actor: me.name, kind: 'design.deleted', text: `${me.name} borró la pieza «${d.title}»` });
+  return json({ ok: true });
+}
+// Copia la pieza con sus fotos (cada pieza es dueña de sus archivos, así borrar una no rompe la otra).
+async function duplicateDesign(env, W, me, did) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  const nid = id('d_'), nd = { ...d, id: nid }, from = dFolder(d), to = dFolder(nd);
+  let s = d.design || '';
+  const keys = [...new Set((s.match(new RegExp(`/media/${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/[^"]+`, 'g')) || []))];
+  for (const u of keys) {
+    const k = u.slice(7), obj = await env.MEDIA.get(k);
+    if (!obj) continue;
+    const nk = to + k.slice(from.length);
+    await env.MEDIA.put(nk, obj.body, { httpMetadata: obj.httpMetadata });
+    s = s.split(u).join('/media/' + nk);
+  }
+  let cover = null;
+  if (d.cover_key) { const obj = await env.MEDIA.get(d.cover_key); if (obj) { cover = `${to}/portada/${id()}.jpg`; await env.MEDIA.put(cover, obj.body, { httpMetadata: obj.httpMetadata }); } }
+  const title = (d.title + ' · copia').slice(0, 160);
+  await env.DB.prepare('INSERT INTO designs (id, workspace_id, client_id, title, kind, format, brief, owner_member, design, cover_key, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .bind(nid, W, d.client_id, title, d.kind, d.format, d.brief, me.id, s || null, cover, me.name).run();
+  return getDesign(env, W, nid);
+}
+// Foto para la pieza: subida nueva o copia de una foto de la parrilla del mismo cliente.
+async function designAsset(env, W, did, request) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  const folder = dFolder(d) + '/fotos';
+  if ((request.headers.get('content-type') || '').includes('application/json')) {
+    const b = await body(request);
+    const m = await env.DB.prepare('SELECT pm.* FROM post_media pm JOIN posts p ON p.id=pm.post_id WHERE pm.id=? AND p.client_id=?').bind(String(b.media_id || ''), d.client_id).first();
+    if (!m) return fail(404, 'Archivo no encontrado');
+    if (m.r2_key.startsWith('seed/')) return json({ url: mediaUrl(m.r2_key) });
+    const obj = await env.MEDIA.get(m.r2_key);
+    if (!obj) return fail(404, 'Archivo no encontrado');
+    const key = `${folder}/${id()}.${(m.r2_key.split('.').pop() || 'jpg')}`;
+    await env.MEDIA.put(key, obj.body, { httpMetadata: { contentType: m.mime } });
+    return json({ url: mediaUrl(key) });
+  }
+  const form = await request.formData();
+  const { key } = await putFile(env, form.get('file'), folder);
+  return json({ url: mediaUrl(key) });
+}
+async function designCover(env, W, did, request) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  const form = await request.formData();
+  const { key } = await putFile(env, form.get('file'), dFolder(d) + '/portada');
+  if (d.cover_key) await env.MEDIA.delete(d.cover_key);
+  await env.DB.prepare('UPDATE designs SET cover_key=? WHERE id=?').bind(key, did).run();
+  return json({ cover: mediaUrl(key) });
+}
+// Archivos finales de la última descarga: reemplazan a los anteriores.
+async function designFiles(env, W, me, did, request) {
+  const d = await designOf(env, W, did);
+  if (!d) return fail(404, 'Pieza no encontrada');
+  const form = await request.formData(), list = form.getAll('file').filter((f) => f && typeof f !== 'string');
+  if (!list.length) return fail(400, 'Faltan los archivos');
+  const out = [];
+  for (const f of list) { const { key, mime } = await putFile(env, f, dFolder(d) + '/finales'); out.push({ key, name: String(f.name || 'pieza').slice(0, 120), mime, size: f.size || null }); }
+  for (const f of parseJ(d.files, [])) if (f.key) await env.MEDIA.delete(f.key);
+  await env.DB.prepare("UPDATE designs SET files=?, updated_at=datetime('now') WHERE id=?").bind(JSON.stringify(out), did).run();
+  await logActivity(env, { workspace_id: W, client_id: d.client_id, actor: me.name, kind: 'design.files', text: `${me.name} guardó los archivos finales de «${d.title}»` });
+  return getDesign(env, W, did);
 }
 
 // ---------- banco de media ----------

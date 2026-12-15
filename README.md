@@ -2,7 +2,8 @@
 
 Sistema operativo de No'j Studio: parrilla de contenido, pendientes, aprobación del cliente por link y agentes que se prenden como plugins.
 
-- **Equipo** (`/app`): Luis, Carlos y Monse entran con su correo. Ven Hoy, Pendientes, Agentes y cada cliente (Parrilla · Pendientes · Envíos · Ficha de marca).
+- **Equipo** (`/app`): Luis, Carlos y Monse entran con su correo. Ven Hoy, Pendientes, Agentes y cada cliente (Parrilla · Pendientes · Envíos · Diseño · Ficha de marca).
+- **Diseño**: piezas que no son publicación (flyers, cartas, tarjetas, invitaciones). Usan el mismo editor y kit de marca que los slides, en formatos de redes o impresos (carta, media carta, A4, A5, tarjeta). Se guardan en la tabla `designs`; sus fotos, portada y archivos finales viven en R2 bajo `<espacio>/<cliente>/disenos/<id>/`. Se descargan en PNG, JPG o PDF a la medida del papel.
 - **Cliente** (`/a/<link>`): sin cuenta. Ve su perfil de Instagram como va a quedar, aprueba o pide cambios por publicación y manda su respuesta. Al equipo le llega la notificación.
 - **Multi-espacio desde el día uno**: todo cuelga de `workspace_id`, así que otras agencias pueden tener su propio espacio cuando se venda como SaaS.
 
