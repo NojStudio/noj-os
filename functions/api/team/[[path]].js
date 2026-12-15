@@ -158,17 +158,28 @@ async function createPost(env, W, me, cid, b) {
   if (!c) return fail(404, 'Cliente no encontrado');
   const kind = KINDS.includes(b.kind) ? b.kind : 'foto';
   // Las historias llevan su propia serie: una historia nueva no empuja el contador del feed, ni al revés.
-  const max = await env.DB.prepare(
-    kind === 'historia'
-      ? "SELECT coalesce(max(number),0) n FROM posts WHERE client_id=? AND kind='historia'"
-      : "SELECT coalesce(max(number),0) n FROM posts WHERE client_id=? AND kind!='historia'"
-  ).bind(cid).first();
+  const max = { n: await nextNumber(env, cid, kind) - 1 };
   const pid = id('p_');
   await env.DB.prepare(
     'INSERT INTO posts (id, client_id, number, title, kind, publish_on, status, copy, location, owner_member, notes, extra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)'
   ).bind(pid, cid, max.n + 1, String(b.title || 'Nueva publicación').slice(0, 200), kind, /^\d{4}-\d{2}-\d{2}$/.test(b.publish_on || '') ? b.publish_on : null, 'borrador', String(b.copy || '').slice(0, 2200), c.location || '', me.id, String(b.notes || '').slice(0, 4000), b.extra && typeof b.extra === 'object' ? JSON.stringify(b.extra).slice(0, 4000) : null).run();
-  await logActivity(env, { workspace_id: W, client_id: cid, post_id: pid, actor: me.name, kind: 'post.new', text: `${me.name} creó ${kind === 'historia' ? 'H' : 'P'}${max.n + 1} · ${b.title || 'Nueva publicación'}` });
+  await logActivity(env, { workspace_id: W, client_id: cid, post_id: pid, actor: me.name, kind: 'post.new', text: `${me.name} creó ${await postCode(env, { id: pid, client_id: cid, kind, number: max.n + 1 })} · ${b.title || 'Nueva publicación'}` });
   return getPost(env, W, pid);
+}
+// Dos series sin choques: el feed usa 1, 2, 3…; las historias viven de 100001 en adelante.
+// La tabla exige número único por cliente, así que cada serie tiene su propio rango.
+const H_BASE = 100000;
+async function nextNumber(env, cid, kind) {
+  const r = await env.DB.prepare(kind === 'historia'
+    ? "SELECT coalesce(max(number),0) n FROM posts WHERE client_id=? AND kind='historia'"
+    : "SELECT coalesce(max(number),0) n FROM posts WHERE client_id=? AND kind!='historia' AND number<?").bind(...(kind === 'historia' ? [cid] : [cid, H_BASE])).first();
+  return kind === 'historia' ? Math.max(r.n, H_BASE) + 1 : r.n + 1;
+}
+// Código visible igual que en la app: P# para el feed, H# por orden entre las historias del cliente.
+async function postCode(env, p) {
+  if (p.kind !== 'historia') return 'P' + p.number;
+  const r = await env.DB.prepare("SELECT count(*) n FROM posts WHERE client_id=? AND kind='historia' AND number<=?").bind(p.client_id, p.number).first();
+  return 'H' + r.n;
 }
 
 async function getPost(env, W, pid) {
@@ -188,7 +199,9 @@ async function patchPost(env, W, me, pid, b) {
   for (const f of ['title', 'copy', 'location', 'notes']) if (f in b) { sets.push(f + '=?'); vals.push(String(b[f] ?? '')); }
   if (b.extra && typeof b.extra === 'object') { let cur = {}; try { cur = p.extra ? JSON.parse(p.extra) : {}; } catch {} sets.push('extra=?'); vals.push(JSON.stringify({ ...cur, ...b.extra }).slice(0, 4000)); }
   if ('design' in b) { const d = b.design ? JSON.stringify(b.design) : null; if (d && d.length > 200000) return fail(413, 'El diseño es demasiado grande'); sets.push('design=?'); vals.push(d); }
-  if ('kind' in b && KINDS.includes(b.kind)) { sets.push('kind=?'); vals.push(b.kind); }
+  if ('kind' in b && KINDS.includes(b.kind)) { sets.push('kind=?'); vals.push(b.kind);
+    // Si pasa de feed a historia (o al revés), toma el siguiente número de su nueva serie.
+    if ((b.kind === 'historia') !== (p.kind === 'historia')) { sets.push('number=?'); vals.push(await nextNumber(env, p.client_id, b.kind)); } }
   if ('publish_on' in b) { sets.push('publish_on=?'); vals.push(b.publish_on || null); }
   if ('owner' in b) { sets.push('owner_member=?'); vals.push(b.owner || null); }
   if ('status' in b && STATUS.includes(b.status) && b.status !== p.status) { sets.push('status=?'); vals.push(b.status); }
@@ -196,7 +209,7 @@ async function patchPost(env, W, me, pid, b) {
   sets.push("updated_at=datetime('now')");
   await env.DB.prepare(`UPDATE posts SET ${sets.join(', ')} WHERE id=?`).bind(...vals, pid).run();
   if ('status' in b && b.status !== p.status && STATUS.includes(b.status)) {
-    await logActivity(env, { workspace_id: W, client_id: p.client_id, post_id: pid, actor: me.name, kind: 'post.status', text: `${me.name} cambió P${p.number} a «${STATUS_LABEL[b.status]}»` });
+    await logActivity(env, { workspace_id: W, client_id: p.client_id, post_id: pid, actor: me.name, kind: 'post.status', text: `${me.name} cambió ${await postCode(env, p)} a «${STATUS_LABEL[b.status]}»` });
   }
   return getPost(env, W, pid);
 }
@@ -209,7 +222,7 @@ async function addComment(env, W, me, pid, b) {
   const toClient = b.to_client ? 1 : 0;
   await env.DB.prepare('INSERT INTO comments (id, post_id, author_type, author_id, author_name, body, to_client) VALUES (?,?,?,?,?,?,?)')
     .bind(id('k_'), pid, 'member', me.id, me.name, text.slice(0, 4000), toClient).run();
-  await logActivity(env, { workspace_id: W, client_id: p.client_id, post_id: pid, actor: me.name, kind: 'comment', text: `${me.name} ${toClient ? 'le respondió al cliente' : 'comentó'} en P${p.number}: «${text.slice(0, 80)}»` });
+  await logActivity(env, { workspace_id: W, client_id: p.client_id, post_id: pid, actor: me.name, kind: 'comment', text: `${me.name} ${toClient ? 'le respondió al cliente' : 'comentó'} en ${await postCode(env, p)}: «${text.slice(0, 80)}»` });
   return getPost(env, W, pid);
 }
 
@@ -267,6 +280,7 @@ async function deletePost(env, W, me, pid) {
   const p = await postOf(env, W, pid);
   if (!p) return fail(404, 'Publicación no encontrada');
   if (p.status === 'pub') return fail(409, 'Esta publicación ya salió en Instagram; no se puede borrar de la parrilla.');
+  const pc = await postCode(env, p);
   const media = (await env.DB.prepare('SELECT r2_key, preview_key, poster_key FROM post_media WHERE post_id=?').bind(pid).all()).results;
   for (const m of media) for (const k of [m.r2_key, m.preview_key, m.poster_key]) if (k && !k.startsWith('seed/')) await env.MEDIA.delete(k);
   await env.DB.batch([
@@ -276,7 +290,7 @@ async function deletePost(env, W, me, pid) {
     env.DB.prepare('UPDATE activity SET post_id=NULL WHERE post_id=?').bind(pid),
     env.DB.prepare('DELETE FROM posts WHERE id=?').bind(pid),
   ]);
-  await logActivity(env, { workspace_id: W, client_id: p.client_id, actor: me.name, kind: 'post.deleted', text: `${me.name} borró P${p.number} · ${p.title}` });
+  await logActivity(env, { workspace_id: W, client_id: p.client_id, actor: me.name, kind: 'post.deleted', text: `${me.name} borró ${pc} · ${p.title}` });
   return json({ ok: true });
 }
 
