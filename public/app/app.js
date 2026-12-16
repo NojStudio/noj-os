@@ -346,10 +346,8 @@ async function loadClient(cid) {
   if (!app.client) $('#root').innerHTML = shell('<div class="loading">Cargando…</div>', '<a href="#/hoy">Clientes</a>');
   const [client, posts] = await Promise.all([api('/clients/' + cid), api('/clients/' + cid + '/posts')]);
   app.client = client; app.posts = posts;
-  if (!app.per.anchor) {
-    const next = posts.filter((p) => p.status !== 'pub' && p.publish_on).map((p) => p.publish_on).sort()[0];
-    app.per.anchor = next || today();
-  }
+  // La parrilla abre siempre en el periodo en el que estamos hoy; las flechas sirven para moverse.
+  if (!app.per.anchor) app.per.anchor = today();
   if (app.ctab === 'pendientes') app.tasks = await api('/tasks');
   if (app.ctab === 'envios') app.requests = await api('/clients/' + cid + '/requests');
   if (app.ctab === 'diseno') app.designs = await api('/clients/' + cid + '/designs');
