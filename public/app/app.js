@@ -578,19 +578,32 @@ function ficha() {
 // ---------- envío ----------
 function openSend() {
   const p = period(app.per.type, app.per.anchor), c = app.client;
-  const inP = app.posts.filter((x) => !isH(x) && x.publish_on && x.publish_on >= p.start && x.publish_on <= p.end).sort((a, b) => a.number - b.number);
+  // El envío puede estirarse más allá del periodo: sirve para los puentes de fin de año,
+  // donde una publicación del 2 de enero tiene que ir en el mismo link que las de diciembre.
+  const upTo = (end) => app.posts.filter((x) => !isH(x) && x.publish_on && x.publish_on >= p.start && x.publish_on <= end).sort((a, b) => a.number - b.number);
+  const rows = (list) => list.map((x) => { const ok = ['lista', 'cambio'].includes(x.status); return `<div class="r ${ok ? '' : 'off'}"><span class="chk ${ok ? 'on' : ''}">${ok ? '✓' : ''}</span>${x.media[0] && !x.media[0].video ? `<img src="${esc(x.media[0].url)}" alt="">` : '<span class="ph"></span>'}<span style="flex:1;min-width:0">${code(x)} · ${esc(x.title)}</span><span class="s" style="color:${ok ? 'var(--lista)' : stc(x.status)}">${ok ? 'Se envía' : ST[x.status]}</span></div>`; }).join('') || '<div class="empty">No hay publicaciones en este periodo.</div>';
+  const sendable = (list) => list.some((x) => ['lista', 'cambio'].includes(x.status));
+  const inP = upTo(p.end);
   const due = add(p.start, -4);
   const el = document.createElement('div'); el.className = 'scrim'; el.id = 'modal';
   el.innerHTML = `<form class="modal" data-form="send" role="dialog" aria-label="Enviar a aprobación">
     <div class="mh"><div style="display:flex;flex-direction:column;gap:8px"><span class="eyebrow">Enviar a aprobación · ${app.per.type}</span><div class="h2">${esc(c.name)}<br><em style="font-style:italic">${periodLabel(app.per.type, p)}</em></div></div><button type="button" class="iconbtn" data-act="close-modal" aria-label="Cerrar">${ic('x')}</button></div>
     <div class="mb">
-      <div class="sendlist">${inP.map((x) => { const ok = ['lista', 'cambio'].includes(x.status); return `<div class="r ${ok ? '' : 'off'}"><span class="chk ${ok ? 'on' : ''}">${ok ? '✓' : ''}</span>${x.media[0] && !x.media[0].video ? `<img src="${esc(x.media[0].url)}" alt="">` : '<span class="ph"></span>'}<span style="flex:1;min-width:0">${code(x)} · ${esc(x.title)}</span><span class="s" style="color:${ok ? 'var(--lista)' : stc(x.status)}">${ok ? 'Se envía' : ST[x.status]}</span></div>`; }).join('') || '<div class="empty">No hay publicaciones en este periodo.</div>'}</div>
+      <div class="sendlist">${rows(inP)}</div>
       <span class="mu">Lo que no está listo le aparece al cliente como «En producción» y se envía después.</span>
       <div class="form"><label>Correo de quien aprueba<input name="sent_to" type="email" value="${esc(c.approver_email)}" placeholder="correo@cliente.com"></label><label>Responder antes de<input name="due_at" type="date" value="${due}"></label>
+      <label>Incluir hasta<input name="include_until" type="date" value="${p.end}" min="${p.end}"></label>
       <label class="full">Mensaje (opcional)<textarea name="message" rows="2" placeholder="Ej. Esta quincena incluye el reel de la barra."></textarea></label></div>
     </div>
-    <div class="mf"><span class="dim">El link no requiere cuenta</span><div class="row"><button type="button" class="btn" data-act="close-modal">Cancelar</button><button class="btn pri" type="submit" ${inP.some((x) => ['lista', 'cambio'].includes(x.status)) ? '' : 'disabled'}>${ic('send')}Enviar link</button></div></div></form>`;
+    <div class="mf"><span class="dim">El link no requiere cuenta</span><div class="row"><button type="button" class="btn" data-act="close-modal">Cancelar</button><button class="btn pri" type="submit" ${sendable(inP) ? '' : 'disabled'}>${ic('send')}Enviar link</button></div></div></form>`;
   document.body.appendChild(el);
+  // Al mover «Incluir hasta» la lista se recalcula, para que veas exactamente qué se va a enviar.
+  const until = el.querySelector('[name="include_until"]');
+  until.addEventListener('change', () => {
+    const list = upTo(until.value > p.end ? until.value : p.end);
+    el.querySelector('.sendlist').innerHTML = rows(list);
+    el.querySelector('.mf .btn.pri').disabled = !sendable(list);
+  });
 }
 
 // ---------- notificaciones ----------
